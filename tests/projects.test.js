@@ -14,7 +14,7 @@ assert(!core.validColorSettings({ ...settings, presets: [{ name: "Preset", color
 assert(!core.validColorSettings({ ...settings, presets: [{ name: "x".repeat(121), color: "#2563eb" }, ...settings.presets.slice(1)] }), "Long preset name rejected");
 const friday = core.dayNumber("2026-11-27");
 assert(core.isWorkday(friday), "Friday is a workday");
-assert(!core.isWorkday(friday + 1) && !core.isWorkday(friday + 2), "Weekend excluded");
+assert(!core.isWorkday(friday + 1) && !core.isWorkday(friday + 2), "Weekend is not a working day");
 assert(core.isWorkday(friday + 3), "Monday is a workday");
 assert(core.workdaysBefore(friday + 4) - core.workdaysBefore(friday) === 2, "Workday numbering excludes weekend");
 assert(core.dateKey(friday + 3) === "2026-11-30", "UTC calendar math");
@@ -26,12 +26,23 @@ const container = {
   replaceChildren() { this.innerHTML = ""; },
   querySelector(selector) { return selector.includes("prev") ? controls.prev : controls.next; },
 };
-core.renderSchedule(container, { start_date: "2026-11-30", end_date: "2027-01-30" }, [
-  { name: "One", start_date: "2026-11-30", end_date: "2026-12-01", color: "#2563eb", status: "Completed" },
-  { name: "Two", start_date: "2026-11-30", end_date: "2026-12-01", color: "#ea580c", status: "Pending" },
+core.renderSchedule(container, { start_date: "2026-11-27", end_date: "2027-01-30" }, [
+  { name: "One", start_date: "2026-11-27", end_date: "2026-11-30", color: "#2563eb", status: "Completed" },
+  { name: "Two", start_date: "2026-11-28", end_date: "2026-11-29", color: "#ea580c", status: "Pending" },
 ]);
-assert(container.innerHTML.includes("2026-11-30") && !container.innerHTML.includes("2026-12-05"), "Gantt excludes weekend dates");
+assert(container.innerHTML.includes('2026-11-27<small>Day 1</small>'), "First working day is numbered");
+assert(container.innerHTML.includes('2026-11-28<small>Weekend</small>') && container.innerHTML.includes('2026-11-29<small>Weekend</small>'), "Both weekend dates displayed");
+assert(container.innerHTML.includes('2026-11-30<small>Day 2</small>'), "Working-day numbering skips the weekend");
+assert((container.innerHTML.match(/class="gantt-cell weekend[^"]*"><span class="gantt-bar" style="background-color:#ea580c"/g) || []).length === 2, "Weekend-only task spans both days");
 assert(container.innerHTML.includes("gantt-bar done") && container.innerHTML.includes("#ea580c"), "Gantt renders task styles");
-assert(container.innerHTML.includes('data-page="next" disabled'), "Trailing weekend does not create an empty page");
 assert(container.innerHTML.includes("Today:"), "Current date is identified even outside the displayed dates");
+controls.next.onclick();
+assert(container.innerHTML.includes("2027-01-11") && !container.innerHTML.includes("2027-01-10"), "Next page begins after 45 calendar days");
+assert(container.innerHTML.includes("2027-01-30") && container.innerHTML.includes('data-page="next" disabled'), "Final page includes trailing weekend");
+controls.prev.onclick();
+assert(container.innerHTML.includes("2026-11-27") && !container.innerHTML.includes("2027-01-11"), "Previous page returns to original dates");
+core.renderSchedule(container, { start_date: "2026-11-28", end_date: "2026-11-29" }, [
+  { name: "Weekend", start_date: "2026-11-28", end_date: "2026-11-29", color: "#ea580c", status: "Pending" },
+]);
+assert(container.innerHTML.includes("2026-11-28") && container.innerHTML.includes("2026-11-29"), "Weekend-only project renders a schedule");
 print("Project core tests passed");

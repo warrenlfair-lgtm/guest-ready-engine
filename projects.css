@@ -38,6 +38,7 @@ textarea { resize: vertical; }
 .gantt-date { font-size: .8rem; text-align: center; background: #f1f5f9; }
 .gantt-date small { font-size: .7rem; }
 .gantt-cell { padding: 12px 0; }
+.gantt-date.weekend, .gantt-cell.weekend { background: #e2e8f0; }
 .gantt-bar { display: block; height: 24px; }
 .gantt-bar.done { background-image: repeating-linear-gradient(135deg, transparent, transparent 4px, #ffffff90 4px, #ffffff90 7px); }
 .today { box-shadow: inset 0 0 0 2px #ef4444; }
