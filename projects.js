@@ -1,19 +1,24 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const { escape: esc, completion, renderSchedule } = ProjectsCore;
+const { escape: esc, completion, renderSchedule, validColorSettings } = ProjectsCore;
 const field = (form, name) => form.elements.namedItem(name);
 const projectForm = $("project-form"), taskForm = $("task-form");
 const updateForm = $("update-form"), photoForm = $("photo-form");
 let properties = [], projects = [], tasks = [], updates = [], photos = [];
 let currentProject = null, editingProject = null, editingTask = null, activeUser = null, generation = 0;
 let photoUrls = [];
+const defaultPresets = [...$("color-preset").options].filter((option) => option.value).map((option) => ({ name: option.textContent, color: option.value }));
+let colorSettings = null, presets = defaultPresets, settingsGeneration = 0;
 
 function message(text) { $("message").textContent = text; }
 function clearPhotos() { photoUrls.forEach((url) => URL.revokeObjectURL(url)); photoUrls = []; $("photos").replaceChildren(); }
 function clearWorkspace() {
   generation++;
+  settingsGeneration++;
   activeUser = null; currentProject = null; editingProject = null; editingTask = null;
   properties = []; projects = []; tasks = []; updates = []; photos = [];
+  colorSettings = null; presets = defaultPresets; renderPresetOptions();
+  $("settings-editor").hidden = true; $("preset-fields").replaceChildren(); $("preset-status").textContent = "";
   clearPhotos();
   for (const id of ["project-cards", "overview", "schedule", "tasks", "updates"]) $(id).replaceChildren();
   for (const form of [projectForm, taskForm, updateForm, photoForm]) form.reset();
@@ -21,6 +26,33 @@ function clearWorkspace() {
   $("workspace").hidden = true; $("login").hidden = false; $("password").value = "";
 }
 function showError(context, error) { message(`${context}: ${error.message || error}`); }
+function renderPresetOptions() {
+  const select = $("color-preset");
+  select.innerHTML = presets.map((preset) => `<option value="${esc(preset.color)}">${esc(preset.name)}</option>`).join("") + '<option value="">Custom</option>';
+  const color = field(taskForm, "color").value.toLowerCase();
+  select.value = presets.some((preset) => preset.color.toLowerCase() === color) ? color : "";
+}
+async function loadColorSettings() {
+  const version = ++settingsGeneration, user = activeUser;
+  const { data, error } = await supabaseClient.rpc("admin_get_project_color_settings");
+  if (version !== settingsGeneration || !user || user !== activeUser) return false;
+  if (error || !validColorSettings(data)) {
+    colorSettings = null; presets = defaultPresets; renderPresetOptions();
+    $("preset-status").textContent = error
+      ? `Project color settings unavailable; built-in presets are shown. Review and run the project color settings migration: ${error.message}`
+      : "Project color settings are invalid; built-in presets are shown.";
+    return false;
+  }
+  colorSettings = data; presets = data.presets; renderPresetOptions();
+  $("preset-status").textContent = "";
+  return true;
+}
+function renderSettings() {
+  $("preset-fields").innerHTML = presets.map((preset, index) => `<div class="preset-row">
+    <label>Preset ${index + 1} name <input class="preset-name" maxlength="120" required value="${esc(preset.name)}"></label>
+    <label>Color <input class="preset-color" type="color" required value="${esc(preset.color)}" aria-label="Preset ${index + 1} color"></label>
+  </div>`).join("");
+}
 function money(value) { return Number(value).toLocaleString("en-US", { style: "currency", currency: "USD" }); }
 function overview(project, projectTasks) {
   const percent = completion(projectTasks);
@@ -37,7 +69,7 @@ function resetProjectForm(project = null) {
   if (project) for (const name of ["property_id", "name", "description", "start_date", "end_date", "approved_amount", "status"]) field(projectForm, name).value = project[name];
   $("project-form-title").textContent = project ? "Edit project" : "New project";
 }
-function listView() { $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = true; currentProject = null; clearPhotos(); }
+function listView() { $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = true; $("settings-editor").hidden = true; currentProject = null; clearPhotos(); }
 
 async function loadList() {
   const version = ++generation;
@@ -52,6 +84,8 @@ async function loadList() {
   properties = results[0].data; const allTasks = results[2].data;
   projects = results[1].data.map((p) => ({ ...p, property_name: properties.find((item) => item.id === p.property_id)?.property_name || "Property unavailable", tasks: allTasks.filter((t) => t.project_id === p.id) }));
   renderCards(); $("login").hidden = true; $("workspace").hidden = false; message("");
+  await loadColorSettings();
+  if (version !== generation) return false;
   return true;
 }
 async function loadDetail(id) {
@@ -88,7 +122,11 @@ async function loadDetail(id) {
   return true;
 }
 function portalUrl(token) { const url = new URL("project-portal.html", location.href); url.hash = `t=${token}`; return url.href; }
-function resetTask() { taskForm.reset(); editingTask = null; $("color-preset").value = "#2563eb"; }
+function resetTask() {
+  taskForm.reset(); editingTask = null;
+  field(taskForm, "color").value = presets[0].color;
+  $("color-preset").value = presets[0].color.toLowerCase();
+}
 async function refreshDetail(success) { if (currentProject && await loadDetail(currentProject.id)) message(success); }
 function formValues(form, names) { return Object.fromEntries(names.map((name) => [name, field(form, name).value.trim()])); }
 function validDates(values) { if (values.end_date < values.start_date) { message("End date must be on or after the start date."); return false; } return true; }
@@ -114,7 +152,39 @@ supabaseClient.auth.onAuthStateChange((_event, session) => {
     }, 0);
   }
 });
-$("new-project").onclick = () => { resetProjectForm(); $("project-editor").hidden = false; $("project-editor").scrollIntoView(); };
+$("new-project").onclick = () => { resetProjectForm(); $("settings-editor").hidden = true; $("project-editor").hidden = false; $("project-editor").scrollIntoView(); };
+$("open-settings").onclick = async () => {
+  if (!await loadColorSettings()) return;
+  renderSettings(); $("project-editor").hidden = true; $("settings-editor").hidden = false;
+  $("settings-editor").scrollIntoView({ behavior: "smooth" });
+};
+$("cancel-settings").onclick = () => { $("settings-editor").hidden = true; $("preset-fields").replaceChildren(); };
+$("settings-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!colorSettings) { $("preset-status").textContent = "Reload settings before saving."; return; }
+  const nextPresets = [...$("preset-fields").querySelectorAll(".preset-row")].map((row) => ({
+    name: row.querySelector(".preset-name").value.trim(),
+    color: row.querySelector(".preset-color").value,
+  }));
+  if (!validColorSettings({ revision: colorSettings.revision, presets: nextPresets })) {
+    $("preset-status").textContent = "Enter a name and color for each of the six presets."; return;
+  }
+  const button = $("settings-form").querySelector('[type=submit]');
+  button.disabled = true;
+  const user = activeUser, version = settingsGeneration;
+  const { data, error } = await supabaseClient.rpc("admin_save_project_color_settings", {
+    next_presets: nextPresets, expected_revision: colorSettings.revision,
+  });
+  button.disabled = false;
+  if (user !== activeUser || version !== settingsGeneration) return;
+  if (error || !validColorSettings(data)) {
+    $("preset-status").textContent = error ? `Unable to save settings: ${error.message}` : "Invalid settings response; reload before saving.";
+    return;
+  }
+  colorSettings = data; presets = data.presets; renderPresetOptions();
+  $("settings-editor").hidden = true; $("preset-fields").replaceChildren();
+  $("preset-status").textContent = "Project settings saved. Existing tasks were not changed.";
+});
 $("cancel-project").onclick = () => { $("project-editor").hidden = true; if (currentProject) { $("list-view").hidden = true; $("detail-view").hidden = false; } };
 $("back-projects").onclick = async () => { generation++; listView(); resetTask(); await loadList(); };
 $("project-cards").addEventListener("click", async (e) => { if (e.target.dataset.open) { resetTask(); message(""); await loadDetail(e.target.dataset.open); } });

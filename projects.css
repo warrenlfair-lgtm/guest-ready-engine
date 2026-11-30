@@ -20,6 +20,7 @@ input:not([type=checkbox]), select, textarea { display: block; width: 100%; padd
 input[type=color] { height: 42px; }
 textarea { resize: vertical; }
 .form-grid, .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.preset-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 12px; }
 .stats div { background: #f3f7fc; padding: 12px; border-radius: 8px; }
 .stats span, small { display: block; color: #526579; margin-top: 4px; }
 .progress { height: 9px; background: #e2e8f0; border-radius: 8px; overflow: hidden; }
@@ -41,7 +42,7 @@ textarea { resize: vertical; }
 .gantt-bar.done { background-image: repeating-linear-gradient(135deg, transparent, transparent 4px, #ffffff90 4px, #ffffff90 7px); }
 .today { box-shadow: inset 0 0 0 2px #ef4444; }
 .gantt-controls { margin-bottom: 10px; font-size: .85rem; }
-#message, #portal-message { color: #9a3412; }
+#message, #portal-message, #preset-status { color: #9a3412; }
 .brand-logo { max-width: 180px; max-height: 90px; object-fit: contain; }
 [hidden] { display: none !important; }
 @media (max-width: 600px) { main { padding: 14px; } section { padding: 14px; } .gantt-name { max-width: 180px; } }

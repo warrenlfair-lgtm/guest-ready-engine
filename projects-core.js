@@ -16,6 +16,13 @@
     const visible = tasks.filter((task) => task.customer_visible !== false);
     return visible.length ? Math.round(100 * visible.filter((task) => task.status === "Completed").length / visible.length) : 0;
   }
+  function validColorSettings(data) {
+    return data && Number.isInteger(data.revision) && data.revision > 0 &&
+      Array.isArray(data.presets) && data.presets.length === 6 &&
+      data.presets.every((preset) => preset && typeof preset.name === "string" &&
+        preset.name.trim().length > 0 && preset.name.trim().length <= 120 &&
+        typeof preset.color === "string" && /^#[0-9a-f]{6}$/i.test(preset.color));
+  }
   function renderSchedule(container, project, tasks) {
     container.replaceChildren();
     const scheduled = tasks.filter((t) => t.start_date && t.end_date);
@@ -63,5 +70,5 @@
     }
     draw();
   }
-  root.ProjectsCore = { escape, completion, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
+  root.ProjectsCore = { escape, completion, validColorSettings, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
 })(typeof globalThis === "object" ? globalThis : this);

@@ -16,8 +16,17 @@
   </form>
   <div id="workspace" hidden>
     <div id="list-view">
-      <div class="section-heading"><h2>Active projects</h2><button type="button" id="new-project">+ New project</button></div>
+      <div class="section-heading"><h2>Active projects</h2><div><button type="button" class="secondary" id="open-settings">Project Settings</button> <button type="button" id="new-project">+ New project</button></div></div>
+      <p id="preset-status" role="status" aria-live="polite"></p>
       <div id="project-cards" class="cards"></div>
+      <section id="settings-editor" hidden>
+        <h2>Project Settings</h2>
+        <p>These six color presets are shared across projects. Changes apply when choosing a preset for a task; existing task names and colors stay unchanged. The first preset is the default for new tasks.</p>
+        <form id="settings-form">
+          <div id="preset-fields"></div>
+          <div class="actions"><button type="submit">Save settings</button><button type="button" class="secondary" id="cancel-settings">Cancel</button></div>
+        </form>
+      </section>
       <section id="project-editor" hidden>
         <h2 id="project-form-title">New project</h2>
         <form id="project-form">
