@@ -23,6 +23,9 @@
         preset.name.trim().length > 0 && preset.name.trim().length <= 120 &&
         typeof preset.color === "string" && /^#[0-9a-f]{6}$/i.test(preset.color));
   }
+  function renderProjectItem(item) {
+    return `<strong>${escape(item.title)}</strong> <span class="badge">${escape(item.category)}</span> <span class="badge">${escape(item.status)}</span>${item.target_date ? `<small>Target: ${escape(item.target_date)}</small>` : ""}${item.description ? `<p class="multiline">${escape(item.description)}</p>` : ""}${item.response ? `<p class="multiline"><strong>Response / next steps:</strong> ${escape(item.response)}</p>` : ""}`;
+  }
   function renderSchedule(container, project, tasks) {
     container.replaceChildren();
     const scheduled = tasks.filter((t) => t.start_date && t.end_date);
@@ -63,5 +66,5 @@
     }
     draw();
   }
-  root.ProjectsCore = { escape, completion, validColorSettings, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
+  root.ProjectsCore = { escape, completion, validColorSettings, renderProjectItem, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
 })(typeof globalThis === "object" ? globalThis : this);

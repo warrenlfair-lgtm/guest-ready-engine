@@ -1,7 +1,7 @@
 "use strict";
 const portal = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "guest-ready-project-portal" } });
 const el = (id) => document.getElementById(id);
-const { escape: escapePortal, completion: portalCompletion, renderSchedule: portalSchedule } = ProjectsCore;
+const { escape: escapePortal, completion: portalCompletion, renderProjectItem, renderSchedule: portalSchedule } = ProjectsCore;
 const token = new URLSearchParams(location.hash.slice(1)).get("t");
 const portalPhotoUrls = [];
 
@@ -29,6 +29,18 @@ async function loadPortal() {
   el("portal-contact").textContent = contact.length ? contact.join(" · ") : "Contact information is not currently available.";
   if (branding.logo && /^https:\/\//i.test(branding.logo)) { el("brand-logo").src = branding.logo; el("brand-logo").hidden = false; }
   el("portal-content").hidden = false; el("portal-message").textContent = "";
+  const itemsResult = await portal.rpc("customer_project_items", { portal_token: token });
+  if (itemsResult.error) {
+    el("portal-items").textContent = `Project considerations are unavailable: ${itemsResult.error.message}`;
+  } else if (itemsResult.data === null) {
+    el("portal-content").hidden = true;
+    el("portal-message").textContent = "This project link is invalid, revoked, or unavailable.";
+    return;
+  } else if (!Array.isArray(itemsResult.data)) {
+    el("portal-items").textContent = "Invalid project considerations data received.";
+  } else {
+    el("portal-items").innerHTML = itemsResult.data.map((item) => `<div class="record">${renderProjectItem(item)}</div>`).join("") || "<p>No shared project considerations.</p>";
+  }
   for (const photo of data.photos) {
     try {
       const response = await fetch(`${SUPABASE_URL}/functions/v1/project-photo`, {

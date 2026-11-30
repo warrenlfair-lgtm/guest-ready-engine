@@ -66,6 +66,25 @@
         </form>
         <div id="tasks"></div>
       </section>
+      <section>
+        <h2>Project risks &amp; considerations</h2>
+        <p>Track risks, constraints, dependencies, blockers, issues, critical-path considerations, and contingencies. Critical-path entries are manually identified, not calculated from the schedule.</p>
+        <p>Entries are internal by default. When shared, the title, description, response, status, and target date are visible to anyone with the customer link. Do not include private pricing or administrative notes in shared entries.</p>
+        <p id="items-status" role="status" aria-live="polite"></p>
+        <form id="item-form">
+          <div class="form-grid">
+            <label>Type <select name="category"><option>Risk</option><option>Constraint</option><option>Dependency</option><option>Blocker</option><option>Issue</option><option>Critical Path</option><option>Contingency</option></select></label>
+            <label>Title <input name="title" maxlength="200" required></label>
+            <label>Status <select name="status"><option>Open</option><option>Monitoring</option><option>Resolved</option></select></label>
+            <label>Target date (optional) <input name="target_date" type="date"></label>
+          </div>
+          <label>Description <textarea name="description" rows="3" maxlength="10000"></textarea></label>
+          <label>Response / next steps <textarea name="response" rows="3" maxlength="10000"></textarea></label>
+          <label><input name="customer_visible" type="checkbox"> Share with customer</label>
+          <div class="actions"><button type="submit">Save entry</button><button type="button" class="secondary" id="cancel-item">Clear</button></div>
+        </form>
+        <div id="project-items"></div>
+      </section>
       <section><h2>Project updates</h2><p>Updates are visible to anyone with the customer link.</p>
         <form id="update-form"><div class="form-grid"><label>Date <input name="update_date" type="date" required></label></div><label>Update <textarea name="body" rows="3" maxlength="10000" required></textarea></label><button>Post update</button></form>
         <div id="updates"></div>

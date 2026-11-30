@@ -1,27 +1,29 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const { escape: esc, completion, renderSchedule, validColorSettings } = ProjectsCore;
+const { escape: esc, completion, renderSchedule, renderProjectItem, validColorSettings } = ProjectsCore;
 const field = (form, name) => form.elements.namedItem(name);
 const projectForm = $("project-form"), taskForm = $("task-form");
-const updateForm = $("update-form"), photoForm = $("photo-form");
-let properties = [], projects = [], tasks = [], updates = [], photos = [];
-let currentProject = null, editingProject = null, editingTask = null, activeUser = null, generation = 0;
+const updateForm = $("update-form"), photoForm = $("photo-form"), itemForm = $("item-form");
+let properties = [], projects = [], tasks = [], updates = [], photos = [], projectItems = [];
+let currentProject = null, editingProject = null, editingTask = null, editingItem = null, activeUser = null, generation = 0;
 let photoUrls = [];
 const defaultPresets = [...$("color-preset").options].filter((option) => option.value).map((option) => ({ name: option.textContent, color: option.value }));
-let colorSettings = null, presets = defaultPresets, settingsGeneration = 0;
+let colorSettings = null, presets = defaultPresets, settingsGeneration = 0, itemsGeneration = 0;
 
 function message(text) { $("message").textContent = text; }
 function clearPhotos() { photoUrls.forEach((url) => URL.revokeObjectURL(url)); photoUrls = []; $("photos").replaceChildren(); }
 function clearWorkspace() {
   generation++;
   settingsGeneration++;
-  activeUser = null; currentProject = null; editingProject = null; editingTask = null;
-  properties = []; projects = []; tasks = []; updates = []; photos = [];
+  itemsGeneration++;
+  activeUser = null; currentProject = null; editingProject = null; editingTask = null; editingItem = null;
+  properties = []; projects = []; tasks = []; updates = []; photos = []; projectItems = [];
   colorSettings = null; presets = defaultPresets; renderPresetOptions();
   $("settings-editor").hidden = true; $("preset-fields").replaceChildren(); $("preset-status").textContent = "";
   clearPhotos();
-  for (const id of ["project-cards", "overview", "schedule", "tasks", "updates"]) $(id).replaceChildren();
-  for (const form of [projectForm, taskForm, updateForm, photoForm]) form.reset();
+  for (const id of ["project-cards", "overview", "schedule", "tasks", "updates", "project-items"]) $(id).replaceChildren();
+  for (const form of [projectForm, taskForm, updateForm, photoForm, itemForm]) form.reset();
+  $("items-status").textContent = "";
   $("portal-link").value = "";
   $("workspace").hidden = true; $("login").hidden = false; $("password").value = "";
 }
@@ -69,7 +71,7 @@ function resetProjectForm(project = null) {
   if (project) for (const name of ["property_id", "name", "description", "start_date", "end_date", "approved_amount", "status"]) field(projectForm, name).value = project[name];
   $("project-form-title").textContent = project ? "Edit project" : "New project";
 }
-function listView() { $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = true; $("settings-editor").hidden = true; currentProject = null; clearPhotos(); }
+function listView() { $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = true; $("settings-editor").hidden = true; currentProject = null; resetItem(); projectItems = []; $("project-items").replaceChildren(); clearPhotos(); }
 
 async function loadList() {
   const version = ++generation;
@@ -109,6 +111,8 @@ async function loadDetail(id) {
   $("tasks").innerHTML = tasks.map((t) => `<div class="record"><strong>${esc(t.name)}</strong> <span class="badge">${esc(t.status)}</span><small>${esc(t.start_date)} – ${esc(t.end_date)} · ${t.customer_visible ? "Customer visible" : "Internal"}${t.assigned_crew ? ` · ${esc(t.assigned_crew)}` : ""}</small><p class="multiline">${esc(t.description)}</p><button type="button" data-edit-task="${esc(t.id)}">Edit</button> <button type="button" class="danger" data-delete-task="${esc(t.id)}">Delete</button></div>`).join("") || "<p>No tasks yet.</p>";
   $("updates").innerHTML = updates.map((u) => `<div class="record"><strong>${esc(u.update_date)}</strong><p class="multiline">${esc(u.body)}</p><button type="button" class="danger" data-delete-update="${esc(u.id)}">Delete</button></div>`).join("") || "<p>No updates yet.</p>";
   $("list-view").hidden = true; $("detail-view").hidden = false;
+  projectItems = []; $("project-items").replaceChildren(); $("items-status").textContent = "Loading project considerations…";
+  void loadProjectItems(id, version);
   clearPhotos();
   $("photos").innerHTML = photos.map((p) => `<figure><img data-photo="${esc(p.id)}" alt="${esc(p.caption || "Project progress")}"><figcaption>${esc(p.caption)}</figcaption><button type="button" class="danger" data-delete-photo="${esc(p.id)}">Delete</button></figure>`).join("") || "<p>No photographs yet.</p>";
   for (const photo of photos) {
@@ -122,6 +126,19 @@ async function loadDetail(id) {
   return true;
 }
 function portalUrl(token) { const url = new URL("project-portal.html", location.href); url.hash = `t=${token}`; return url.href; }
+function resetItem() { itemForm.reset(); editingItem = null; }
+async function loadProjectItems(projectId, version) {
+  const itemVersion = ++itemsGeneration;
+  const { data, error } = await supabaseClient.from("project_items").select("*").eq("project_id", projectId).order("updated_at", { ascending: false }).order("id");
+  if (version !== generation || itemVersion !== itemsGeneration || currentProject?.id !== projectId) return;
+  if (error || !Array.isArray(data)) {
+    $("items-status").textContent = error ? `Unable to load project considerations: ${error.message}` : "Invalid project considerations data received.";
+    return;
+  }
+  projectItems = data;
+  $("items-status").textContent = "";
+  $("project-items").innerHTML = data.map((item) => `<div class="record">${renderProjectItem(item)}<small>${item.customer_visible ? "Shared with customer" : "Internal only"}</small><button type="button" data-edit-item="${esc(item.id)}">Edit</button> <button type="button" class="danger" data-delete-item="${esc(item.id)}">Delete</button></div>`).join("") || "<p>No project considerations yet.</p>";
+}
 function resetTask() {
   taskForm.reset(); editingTask = null;
   field(taskForm, "color").value = presets[0].color;
@@ -187,7 +204,7 @@ $("settings-form").addEventListener("submit", async (event) => {
 });
 $("cancel-project").onclick = () => { $("project-editor").hidden = true; if (currentProject) { $("list-view").hidden = true; $("detail-view").hidden = false; } };
 $("back-projects").onclick = async () => { generation++; listView(); resetTask(); await loadList(); };
-$("project-cards").addEventListener("click", async (e) => { if (e.target.dataset.open) { resetTask(); message(""); await loadDetail(e.target.dataset.open); } });
+$("project-cards").addEventListener("click", async (e) => { if (e.target.dataset.open) { resetTask(); resetItem(); message(""); await loadDetail(e.target.dataset.open); } });
 $("edit-project").onclick = () => { resetProjectForm(currentProject); $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = false; $("project-editor").scrollIntoView(); };
 projectForm.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -237,6 +254,42 @@ $("tasks").addEventListener("click", async (e) => {
   const { error } = await supabaseClient.from("project_tasks").delete().eq("id", id).eq("project_id", currentProject.id);
   if (error) { showError("Unable to delete task", error); return; }
   resetTask(); await refreshDetail("Task deleted.");
+});
+$("cancel-item").onclick = resetItem;
+itemForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!currentProject) return;
+  const projectId = currentProject.id;
+  const values = formValues(itemForm, ["category", "title", "description", "response", "status", "target_date"]);
+  if (!values.title) { $("items-status").textContent = "Enter a title."; return; }
+  values.target_date = values.target_date || null;
+  values.customer_visible = field(itemForm, "customer_visible").checked;
+  values.project_id = projectId;
+  const button = itemForm.querySelector('[type=submit]'); button.disabled = true;
+  const result = editingItem
+    ? await supabaseClient.from("project_items").update(values).eq("id", editingItem).eq("project_id", projectId).select("id").single()
+    : await supabaseClient.from("project_items").insert(values).select("id").single();
+  button.disabled = false;
+  if (currentProject?.id !== projectId) return;
+  if (result.error) { $("items-status").textContent = `Unable to save entry: ${result.error.message}`; return; }
+  resetItem(); await loadProjectItems(projectId, generation);
+});
+$("project-items").addEventListener("click", async (event) => {
+  const item = projectItems.find((entry) => entry.id === event.target.dataset.editItem);
+  if (item) {
+    editingItem = item.id;
+    for (const name of ["category", "title", "description", "response", "status", "target_date"]) field(itemForm, name).value = item[name] || "";
+    field(itemForm, "customer_visible").checked = item.customer_visible;
+    itemForm.scrollIntoView({ behavior: "smooth" }); return;
+  }
+  const id = event.target.dataset.deleteItem;
+  if (!id || !currentProject || !confirm("Delete this project consideration?")) return;
+  const projectId = currentProject.id;
+  const { error } = await supabaseClient.from("project_items").delete().eq("id", id).eq("project_id", projectId).select("id").single();
+  if (currentProject?.id !== projectId) return;
+  if (error) { $("items-status").textContent = `Unable to delete entry: ${error.message}`; return; }
+  if (editingItem === id) resetItem();
+  await loadProjectItems(projectId, generation);
 });
 updateForm.addEventListener("submit", async (e) => {
   e.preventDefault(); if (!currentProject) return;

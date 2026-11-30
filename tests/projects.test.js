@@ -20,6 +20,11 @@ assert(core.workdaysBefore(friday + 4) - core.workdaysBefore(friday) === 2, "Wor
 assert(core.dateKey(friday + 3) === "2026-11-30", "UTC calendar math");
 assert(!core.isWorkday(core.dayNumber("1969-12-28")), "Weekend before Unix epoch");
 assert(core.escape('<script>"&') === "&lt;script&gt;&quot;&amp;", "HTML escaping");
+const sharedItem = core.renderProjectItem({ title: '<title>', category: 'Risk', status: 'Open', target_date: '2026-12-01', description: '<script>', response: 'A & B' });
+assert(sharedItem.includes("&lt;title&gt;") && sharedItem.includes("&lt;script&gt;") && sharedItem.includes("A &amp; B"), "Project item fields are escaped");
+assert(sharedItem.includes("Risk") && sharedItem.includes("Open") && sharedItem.includes("2026-12-01"), "Project item displays type, status and target");
+const minimalItem = core.renderProjectItem({ title: "Test", category: "Issue", status: "Resolved", target_date: null, description: "", response: "" });
+assert(!minimalItem.includes("Target:") && !minimalItem.includes("Response / next steps:"), "Optional item fields are omitted");
 const controls = { prev: {}, next: {} };
 const container = {
   innerHTML: "", textContent: "",

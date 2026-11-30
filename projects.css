@@ -43,7 +43,7 @@ textarea { resize: vertical; }
 .gantt-bar.done { background-image: repeating-linear-gradient(135deg, transparent, transparent 4px, #ffffff90 4px, #ffffff90 7px); }
 .today { box-shadow: inset 0 0 0 2px #ef4444; }
 .gantt-controls { margin-bottom: 10px; font-size: .85rem; }
-#message, #portal-message, #preset-status { color: #9a3412; }
+#message, #portal-message, #preset-status, #items-status { color: #9a3412; }
 .brand-logo { max-width: 180px; max-height: 90px; object-fit: contain; }
 [hidden] { display: none !important; }
 @media (max-width: 600px) { main { padding: 14px; } section { padding: 14px; } .gantt-name { max-width: 180px; } }
