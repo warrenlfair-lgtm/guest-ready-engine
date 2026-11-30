@@ -26,6 +26,12 @@
   function renderProjectItem(item) {
     return `<strong>${escape(item.title)}</strong> <span class="badge">${escape(item.category)}</span> <span class="badge">${escape(item.status)}</span>${item.target_date ? `<small>Target: ${escape(item.target_date)}</small>` : ""}${item.description ? `<p class="multiline">${escape(item.description)}</p>` : ""}${item.response ? `<p class="multiline"><strong>Response / next steps:</strong> ${escape(item.response)}</p>` : ""}`;
   }
+  function projectShareContent(url) {
+    return {
+      text: `View Your Project: ${url}`,
+      html: `<a href="${escape(url)}">View Your Project</a>`,
+    };
+  }
   function renderSchedule(container, project, tasks) {
     container.replaceChildren();
     const scheduled = tasks.filter((t) => t.start_date && t.end_date);
@@ -66,5 +72,5 @@
     }
     draw();
   }
-  root.ProjectsCore = { escape, completion, validColorSettings, renderProjectItem, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
+  root.ProjectsCore = { escape, completion, validColorSettings, renderProjectItem, projectShareContent, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
 })(typeof globalThis === "object" ? globalThis : this);

@@ -20,6 +20,10 @@ assert(core.workdaysBefore(friday + 4) - core.workdaysBefore(friday) === 2, "Wor
 assert(core.dateKey(friday + 3) === "2026-11-30", "UTC calendar math");
 assert(!core.isWorkday(core.dayNumber("1969-12-28")), "Weekend before Unix epoch");
 assert(core.escape('<script>"&') === "&lt;script&gt;&quot;&amp;", "HTML escaping");
+const share = core.projectShareContent('https://example.test/p#t=abcd');
+assert(share.text === 'View Your Project: https://example.test/p#t=abcd', "Text message includes the full link");
+assert(share.html === '<a href="https://example.test/p#t=abcd">View Your Project</a>', "Email contains a named hyperlink");
+assert(core.projectShareContent('https://example.test/p#t=a"&b').html.includes('a&quot;&amp;b'), "Email link attribute is escaped");
 const sharedItem = core.renderProjectItem({ title: '<title>', category: 'Risk', status: 'Open', target_date: '2026-12-01', description: '<script>', response: 'A & B' });
 assert(sharedItem.includes("&lt;title&gt;") && sharedItem.includes("&lt;script&gt;") && sharedItem.includes("A &amp; B"), "Project item fields are escaped");
 assert(sharedItem.includes("Risk") && sharedItem.includes("Open") && sharedItem.includes("2026-12-01"), "Project item displays type, status and target");

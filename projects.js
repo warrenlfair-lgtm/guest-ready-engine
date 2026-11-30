@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const { escape: esc, completion, renderSchedule, renderProjectItem, validColorSettings } = ProjectsCore;
+const { escape: esc, completion, renderSchedule, renderProjectItem, projectShareContent, validColorSettings } = ProjectsCore;
 const field = (form, name) => form.elements.namedItem(name);
 const projectForm = $("project-form"), taskForm = $("task-form");
 const updateForm = $("update-form"), photoForm = $("photo-form"), itemForm = $("item-form");
@@ -125,7 +125,12 @@ async function loadDetail(id) {
   }
   return true;
 }
-function portalUrl(token) { const url = new URL("project-portal.html", location.href); url.hash = `t=${token}`; return url.href; }
+function portalUrl(token) {
+  const local = location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.protocol === "file:";
+  const url = new URL(local ? "project-portal.html" : "p", location.href);
+  url.hash = `t=${token}`;
+  return url.href;
+}
 function resetItem() { itemForm.reset(); editingItem = null; }
 async function loadProjectItems(projectId, version) {
   const itemVersion = ++itemsGeneration;
@@ -347,5 +352,32 @@ $("revoke-link").onclick = () => { if (confirm("Revoke the customer link?")) voi
 $("copy-link").onclick = async () => {
   if (!$("portal-link").value) { message("Generate a customer link first."); return; }
   try { await navigator.clipboard.writeText($("portal-link").value); message("Customer link copied."); }
+  catch { $("portal-link").select(); message("Clipboard unavailable. Select and copy the link manually."); }
+};
+$("copy-email-link").onclick = async () => {
+  const url = $("portal-link").value;
+  if (!url) { message("Generate a customer link first."); return; }
+  const content = projectShareContent(url);
+  try {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("Rich-text clipboard unavailable");
+    await navigator.clipboard.write([new ClipboardItem({
+      "text/html": new Blob([content.html], { type: "text/html" }),
+      "text/plain": new Blob([content.text], { type: "text/plain" }),
+    })]);
+    message("Email hyperlink copied. Paste it into a rich-text email.");
+  } catch {
+    try {
+      await navigator.clipboard.writeText(content.text);
+      message("Rich-text copying unavailable. A message with the link was copied instead.");
+    } catch {
+      $("portal-link").select();
+      message("Clipboard unavailable. Select and copy the link manually.");
+    }
+  }
+};
+$("copy-text-link").onclick = async () => {
+  const url = $("portal-link").value;
+  if (!url) { message("Generate a customer link first."); return; }
+  try { await navigator.clipboard.writeText(projectShareContent(url).text); message("Text message with project link copied."); }
   catch { $("portal-link").select(); message("Clipboard unavailable. Select and copy the link manually."); }
 };
