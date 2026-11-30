@@ -13095,37 +13095,74 @@ function addInvoiceQuickItem(templateKey) {
   renderInvoicePreview();
 }
 
-function buildInvoiceNumber() {
-  const year = new Date().getFullYear();
+function buildInvoiceNumber(existingNumbers, year = new Date().getFullYear()) {
   const prefix = `GR-${year}-`;
-  const maxSequence = invoices
-    .map((invoice) => String(invoice.invoice_number || ""))
-    .filter((value) => value.startsWith(prefix))
-    .map((value) => Number(value.split("-").pop() || 0))
-    .reduce((max, current) => Math.max(max, current), 0);
-
+  const maxSequence = existingNumbers.reduce((max, value) => {
+    const number = String(value || "");
+    if (!number.startsWith(prefix)) return max;
+    const suffix = number.slice(prefix.length);
+    if (!/^\d+$/.test(suffix)) return max;
+    const sequence = Number(suffix);
+    if (!Number.isSafeInteger(sequence) || sequence >= Number.MAX_SAFE_INTEGER) {
+      throw new Error("Invoice number sequence is too large to allocate safely.");
+    }
+    return Math.max(max, sequence);
+  }, 0);
   const next = String(maxSequence + 1).padStart(4, "0");
   return `${prefix}${next}`;
 }
 
+async function getNextInvoiceNumber() {
+  const year = new Date().getFullYear();
+  const pageSize = 500;
+  const numbers = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabaseClient.from("invoices")
+      .select("invoice_number")
+      .like("invoice_number", `GR-${year}-%`)
+      .order("invoice_number", { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw new Error(`Could not check existing invoice numbers: ${error.message}`);
+    if (!Array.isArray(data)) throw new Error("Could not check existing invoice numbers: invalid database response.");
+    numbers.push(...data.map((invoice) => invoice.invoice_number));
+    if (data.length < pageSize) break;
+  }
+  return buildInvoiceNumber(numbers, year);
+}
+
+let invoiceDraftSaveInProgress = false;
 async function saveInvoiceDraft(options = {}) {
+  if (invoiceDraftSaveInProgress) {
+    if (options?.silent !== true) alert("An invoice save is already in progress. Please wait.");
+    return false;
+  }
+  invoiceDraftSaveInProgress = true;
+  try {
+    return await saveInvoiceDraftInternal(options);
+  } finally {
+    invoiceDraftSaveInProgress = false;
+  }
+}
+
+async function saveInvoiceDraftInternal(options = {}) {
   if (!requireAdminAccess()) return false;
   const silent = options?.silent === true;
   if (!currentInvoiceDraft) return;
-  if (String(currentInvoiceDraft.status || "draft").toLowerCase() !== "draft") {
+  const draft = currentInvoiceDraft;
+  if (String(draft.status || "draft").toLowerCase() !== "draft") {
     if (!silent) alert("Only draft invoices can be saved.");
     return false;
   }
-  if (!currentInvoiceDraft.propertyId) {
+  if (!draft.propertyId) {
     if (!silent) alert("Select a property before saving an invoice draft.");
     return false;
   }
 
   recalculateInvoiceDraftTotals();
 
-  if (currentInvoiceDraft.isManualInvoice) {
-    const hasMeaningfulItem = currentInvoiceDraft.items.some((item) => String(item.description || "").trim());
-    const hasInvalidInternalCost = currentInvoiceDraft.items.some((item) => (
+  if (draft.isManualInvoice) {
+    const hasMeaningfulItem = draft.items.some((item) => String(item.description || "").trim());
+    const hasInvalidInternalCost = draft.items.some((item) => (
       !Number.isFinite(Number(item.laborCost || 0))
       || !Number.isFinite(Number(item.materialCost || 0))
       || Number(item.laborCost || 0) < 0
@@ -13141,29 +13178,30 @@ async function saveInvoiceDraft(options = {}) {
     }
   }
 
+  const savedItems = draft.items.map((item) => ({ ...item }));
   const invoicePayload = {
-    invoice_number: currentInvoiceDraft.id ? currentInvoiceDraft.invoiceNumber : buildInvoiceNumber(),
-    property_id: currentInvoiceDraft.propertyId,
-    client_name: currentInvoiceDraft.clientName || null,
-    billing_company_name: currentInvoiceDraft.billingCompanyName || null,
-    billing_email: currentInvoiceDraft.billingEmail || null,
-    billing_address: currentInvoiceDraft.billingAddress || null,
-    billing_account_reference: currentInvoiceDraft.accountReference || null,
-    period_start: currentInvoiceDraft.periodStart,
-    period_end: currentInvoiceDraft.periodEnd,
-    invoice_date: currentInvoiceDraft.invoiceDate,
-    due_date: currentInvoiceDraft.dueDate,
-    payment_terms: currentInvoiceDraft.paymentTerms || DEFAULT_INVOICE_TERMS,
-    taxable: currentInvoiceDraft.taxable !== false,
-    tax_rate: Number(currentInvoiceDraft.taxRate || 0),
-    subtotal: currentInvoiceDraft.subtotal,
-    tax: currentInvoiceDraft.tax,
-    total: currentInvoiceDraft.total,
+    invoice_number: draft.id ? draft.invoiceNumber : null,
+    property_id: draft.propertyId,
+    client_name: draft.clientName || null,
+    billing_company_name: draft.billingCompanyName || null,
+    billing_email: draft.billingEmail || null,
+    billing_address: draft.billingAddress || null,
+    billing_account_reference: draft.accountReference || null,
+    period_start: draft.periodStart,
+    period_end: draft.periodEnd,
+    invoice_date: draft.invoiceDate,
+    due_date: draft.dueDate,
+    payment_terms: draft.paymentTerms || DEFAULT_INVOICE_TERMS,
+    taxable: draft.taxable !== false,
+    tax_rate: Number(draft.taxRate || 0),
+    subtotal: draft.subtotal,
+    tax: draft.tax,
+    total: draft.total,
     status: "draft",
-    notes: currentInvoiceDraft.notes || null,
+    notes: draft.notes || null,
   };
 
-  let invoiceId = currentInvoiceDraft.id;
+  let invoiceId = draft.id;
   if (invoiceId) {
     const { data: updatedDraft, error } = await supabaseClient
       .from("invoices")
@@ -13189,31 +13227,49 @@ async function saveInvoiceDraft(options = {}) {
       return false;
     }
   } else {
-    const { data, error } = await supabaseClient
-      .from("invoices")
-      .insert([invoicePayload])
-      .select("id, invoice_number")
-      .single();
-
-    if (error) {
-      if (!silent) alert("Error saving invoice draft: " + error.message + "\nRun invoice migration first if needed.");
+    let data;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        invoicePayload.invoice_number = await getNextInvoiceNumber();
+      } catch (error) {
+        if (!silent) alert("Error saving invoice draft: " + error.message);
+        return false;
+      }
+      const result = await supabaseClient
+        .from("invoices")
+        .insert([invoicePayload])
+        .select("id, invoice_number")
+        .single();
+      if (!result.error) {
+        data = result.data;
+        break;
+      }
+      const duplicateNumber = result.error.code === "23505"
+        && `${result.error.message || ""} ${result.error.details || ""}`.includes("invoices_invoice_number_key");
+      if (!duplicateNumber || attempt === 4) {
+        if (!silent) alert("Error saving invoice draft: " + result.error.message);
+        return false;
+      }
+    }
+    if (!data?.id || !data.invoice_number) {
+      if (!silent) alert("Invoice save returned an invalid response. Reload invoice history before retrying.");
       return false;
     }
 
     invoiceId = data.id;
-    currentInvoiceDraft.id = data.id;
-    currentInvoiceDraft.invoiceNumber = data.invoice_number;
+    draft.id = data.id;
+    draft.invoiceNumber = data.invoice_number;
   }
 
-  const preserveLineOrder = currentInvoiceDraft.items.some((item) => [INVOICE_ITEM_SOURCES.FOUL_WEATHER, INVOICE_ITEM_SOURCES.HEAVY_DEBRIS].includes(item.itemSource));
+  const preserveLineOrder = savedItems.some((item) => [INVOICE_ITEM_SOURCES.FOUL_WEATHER, INVOICE_ITEM_SOURCES.HEAVY_DEBRIS].includes(item.itemSource));
   const lineOrderStart = Date.now();
-  const itemsPayload = currentInvoiceDraft.items.map((item, index) => ({
+  const itemsPayload = savedItems.map((item, index) => ({
     invoice_id: invoiceId,
     ...(preserveLineOrder ? { created_at: new Date(lineOrderStart + index).toISOString() } : {}),
     task_id: item.taskId || null,
     chemical_usage_id: item.chemicalUsageId || null,
     vp2_review_charge_id: item.vp2ReviewChargeId || null,
-    property_id: item.propertyId || currentInvoiceDraft.propertyId,
+    property_id: item.propertyId || draft.propertyId,
     description: item.description || null,
     service_date: item.serviceDate || null,
     quantity: Number(item.quantity || 0),
@@ -13252,8 +13308,13 @@ async function finalizeInvoiceDraft() {
   if (!requireAdminAccess()) return;
   if (!currentInvoiceDraft) return;
 
+  const draft = currentInvoiceDraft;
   const saved = await saveInvoiceDraft();
   if (!saved) return;
+  if (currentInvoiceDraft !== draft) {
+    alert("The selected invoice changed while saving. Reopen the saved draft before finalizing it.");
+    return;
+  }
   if (!currentInvoiceDraft?.id) return;
 
   const cleaningTaskIds = Array.from(new Set(currentInvoiceDraft.items

@@ -22,6 +22,10 @@ Vacation Rental Pool Service Scheduling Platform
 - Supabase
 - GitHub
 
+## Invoice Numbers
+
+When a new invoice draft is saved, the app checks existing invoice numbers in the database for the current year and retries if another save claims the same number. Existing draft and finalized invoice numbers are not changed. The database unique constraint remains the final safeguard; a failed check or repeated collision is reported instead of saving a duplicate.
+
 ## Admin, Manager, and Staff Access
 
 Guest Ready Engine uses Supabase Auth for sign-in and `public.app_user_roles` for application authorization. Supported roles are `admin`, `manager`, and `staff`; authenticated users without an active role are signed out and receive no application data.

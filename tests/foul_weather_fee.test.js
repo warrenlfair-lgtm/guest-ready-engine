@@ -109,7 +109,7 @@ const reportRows = new Function(
 );
 assert(reportRows.length === 3 && reportRows.reduce((sum, item) => sum + item.billableAmount, 0) === 127.75, "Billing report must include both fees in property revenue");
 
-const saveStart = source.indexOf("async function saveInvoiceDraft(");
+const saveStart = source.indexOf("let invoiceDraftSaveInProgress = false;");
 const saveEnd = source.indexOf("async function finalizeInvoiceDraft(", saveStart);
 assert(saveStart >= 0 && saveEnd >= 0, "Invoice save function not found");
 let alerted = "";
@@ -132,12 +132,12 @@ const client = {
 const draft = { status: "draft", propertyId: "property-1", items: invoiceItems, subtotal: 0, tax: 0, total: 0 };
 const saveDraft = new Function(
   "requireAdminAccess", "currentInvoiceDraft", "alert", "supabaseClient",
-  "recalculateInvoiceDraftTotals", "buildInvoiceNumber", "DEFAULT_INVOICE_TERMS",
+  "recalculateInvoiceDraftTotals", "getNextInvoiceNumber", "DEFAULT_INVOICE_TERMS",
   "INVOICE_ITEM_SOURCES", "loadInvoices", "renderInvoiceHistory", "renderInvoicePreview",
   `${source.slice(saveStart, saveEnd)}\nreturn saveInvoiceDraft;`
 )(
   () => true, draft, (message) => { throw new Error(message); }, client,
-  () => {}, () => "GR-1", "Upon Receipt", INVOICE_ITEM_SOURCES,
+  () => {}, async () => "GR-1", "Upon Receipt", INVOICE_ITEM_SOURCES,
   async () => {}, () => {}, () => {}
 );
 saveFinalizedInvoice().then(async (result) => {
