@@ -36,9 +36,10 @@ const container = {
   querySelector(selector) { return selector.includes("prev") ? controls.prev : controls.next; },
 };
 core.renderSchedule(container, { start_date: "2026-11-27", end_date: "2027-01-30" }, [
-  { name: "One", start_date: "2026-11-27", end_date: "2026-11-30", color: "#2563eb", status: "Completed" },
+  { name: "One", start_date: "2026-11-27", end_date: "2026-11-30", color: "#2563eb", status: "Completed", assigned_crew: '<Crew & Co>' },
   { name: "Two", start_date: "2026-11-28", end_date: "2026-11-29", color: "#ea580c", status: "Pending" },
 ]);
+assert(!container.innerHTML.includes("Crew"), "Customer schedule does not display assigned crews by default");
 assert(container.innerHTML.includes('2026-11-27<small>Day 1</small>'), "First working day is numbered");
 assert(container.innerHTML.includes('2026-11-28<small>Weekend</small>') && container.innerHTML.includes('2026-11-29<small>Weekend</small>'), "Both weekend dates displayed");
 assert(container.innerHTML.includes('2026-11-30<small>Day 2</small>'), "Working-day numbering skips the weekend");
@@ -50,6 +51,14 @@ assert(container.innerHTML.includes("2027-01-11") && !container.innerHTML.includ
 assert(container.innerHTML.includes("2027-01-30") && container.innerHTML.includes('data-page="next" disabled'), "Final page includes trailing weekend");
 controls.prev.onclick();
 assert(container.innerHTML.includes("2026-11-27") && !container.innerHTML.includes("2027-01-11"), "Previous page returns to original dates");
+core.renderSchedule(container, { start_date: "2026-11-27", end_date: "2027-01-30" }, [
+  { name: "One", start_date: "2026-11-27", end_date: "2026-11-30", color: "#2563eb", status: "Completed", assigned_crew: '<Crew & Co>' },
+  { name: "Two", start_date: "2026-11-28", end_date: "2026-11-29", color: "#ea580c", status: "Pending", assigned_crew: '  ' },
+], { showAssignedCrew: true });
+assert(container.innerHTML.includes("Contractor / crew: &lt;Crew &amp; Co&gt;"), "Admin schedule shows escaped contractor name");
+assert((container.innerHTML.match(/Contractor \/ crew:/g) || []).length === 1, "Unassigned tasks do not show a contractor label");
+controls.next.onclick();
+assert(container.innerHTML.includes("Contractor / crew: &lt;Crew &amp; Co&gt;"), "Contractor remains visible when changing schedule pages");
 core.renderSchedule(container, { start_date: "2026-11-28", end_date: "2026-11-29" }, [
   { name: "Weekend", start_date: "2026-11-28", end_date: "2026-11-29", color: "#ea580c", status: "Pending" },
 ]);

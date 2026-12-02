@@ -107,7 +107,7 @@ async function loadDetail(id) {
   tasks = results[1].data; updates = results[2].data; photos = results[3].data;
   $("portal-link").value = results[4].data ? portalUrl(results[4].data) : "";
   $("overview").innerHTML = overview(currentProject, tasks);
-  renderSchedule($("schedule"), currentProject, tasks);
+  renderSchedule($("schedule"), currentProject, tasks, { showAssignedCrew: true });
   $("tasks").innerHTML = tasks.map((t) => `<div class="record"><strong>${esc(t.name)}</strong> <span class="badge">${esc(t.status)}</span><small>${esc(t.start_date)} – ${esc(t.end_date)} · ${t.customer_visible ? "Customer visible" : "Internal"}${t.assigned_crew ? ` · ${esc(t.assigned_crew)}` : ""}</small><p class="multiline">${esc(t.description)}</p><button type="button" data-edit-task="${esc(t.id)}">Edit</button> <button type="button" class="danger" data-delete-task="${esc(t.id)}">Delete</button></div>`).join("") || "<p>No tasks yet.</p>";
   $("updates").innerHTML = updates.map((u) => `<div class="record"><strong>${esc(u.update_date)}</strong><p class="multiline">${esc(u.body)}</p><button type="button" class="danger" data-delete-update="${esc(u.id)}">Delete</button></div>`).join("") || "<p>No updates yet.</p>";
   $("list-view").hidden = true; $("detail-view").hidden = false;

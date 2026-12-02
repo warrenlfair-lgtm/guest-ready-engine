@@ -32,7 +32,7 @@
       html: `<a href="${escape(url)}">View Your Project</a>`,
     };
   }
-  function renderSchedule(container, project, tasks) {
+  function renderSchedule(container, project, tasks, { showAssignedCrew = false } = {}) {
     container.replaceChildren();
     const scheduled = tasks.filter((t) => t.start_date && t.end_date);
     if (!scheduled.length) { container.textContent = "No scheduled tasks yet."; return; }
@@ -61,7 +61,8 @@
           const color = /^#[0-9a-f]{6}$/i.test(task.color) ? task.color : "#64748b";
           return `<div class="gantt-cell${isWorkday(d) ? "" : " weekend"}${dateKey(d) === todayKey ? " today" : ""}">${active ? `<span class="gantt-bar${task.status === "Completed" ? " done" : ""}" style="background-color:${color}" title="${escape(task.status)}"></span>` : ""}</div>`;
         }).join("");
-        return `<div class="gantt-name">${escape(task.name)}<small>${escape(task.status)}</small></div>${cells}`;
+        const crew = showAssignedCrew && typeof task.assigned_crew === "string" ? task.assigned_crew.trim() : "";
+        return `<div class="gantt-name">${escape(task.name)}<small>${escape(task.status)}</small>${crew ? `<small>Contractor / crew: ${escape(crew)}</small>` : ""}</div>${cells}`;
       }).join("");
       container.innerHTML = `<div class="gantt-controls"><button type="button" data-page="prev" ${pageStart <= start ? "disabled" : ""}>Previous dates</button><span>Today: ${todayKey} · weekends shaded · completed tasks hatched</span><button type="button" data-page="next" ${next > end ? "disabled" : ""}>Next dates</button></div><div class="gantt-scroll"><div class="gantt-grid" style="grid-template-columns:180px repeat(${days.length},80px)"><div class="gantt-name">Task</div>${columns}${rows}</div></div>`;
       container.querySelector('[data-page="next"]').onclick = () => { pageStart = next; draw(); };
