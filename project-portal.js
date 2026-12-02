@@ -18,6 +18,7 @@ async function loadPortal() {
   el("property-name").textContent = data.property_name;
   el("portal-overview").innerHTML = `<p><span class="badge">${escapePortal(data.status)}</span></p><div class="stats">
     <div>${escapePortal(Number(data.approved_amount).toLocaleString("en-US", { style: "currency", currency: "USD" }))}<span>Approved amount</span></div>
+    <div id="portal-spending" role="status">Loading…<span>Spent toward approved amount</span></div>
     <div>${escapePortal(data.start_date)}<span>Start date</span></div><div>${escapePortal(data.end_date)}<span>Estimated completion</span></div>
     <div>${percent}%<span>Tasks completed</span></div></div><p class="progress"><span style="width:${percent}%"></span></p>`;
   portalSchedule(el("portal-schedule"), data, data.tasks);
@@ -29,6 +30,19 @@ async function loadPortal() {
   el("portal-contact").textContent = contact.length ? contact.join(" · ") : "Contact information is not currently available.";
   if (branding.logo && /^https:\/\//i.test(branding.logo)) { el("brand-logo").src = branding.logo; el("brand-logo").hidden = false; }
   el("portal-content").hidden = false; el("portal-message").textContent = "";
+  const spendingResult = await portal.rpc("customer_project_spending", { portal_token: token });
+  if (spendingResult.error) {
+    el("portal-spending").textContent = `Spending unavailable: ${spendingResult.error.message}`;
+  } else if (spendingResult.data === null) {
+    el("portal-content").hidden = true;
+    el("portal-message").textContent = "This project link is invalid, revoked, or unavailable.";
+    return;
+  } else if ((typeof spendingResult.data !== "number" && typeof spendingResult.data !== "string") ||
+    String(spendingResult.data).trim() === "" || !Number.isFinite(Number(spendingResult.data)) || Number(spendingResult.data) < 0) {
+    el("portal-spending").textContent = "Invalid spending total received.";
+  } else {
+    el("portal-spending").innerHTML = `${escapePortal(Number(spendingResult.data).toLocaleString("en-US", { style: "currency", currency: "USD" }))}<span>Spent toward approved amount</span>`;
+  }
   const itemsResult = await portal.rpc("customer_project_items", { portal_token: token });
   if (itemsResult.error) {
     el("portal-items").textContent = `Project considerations are unavailable: ${itemsResult.error.message}`;

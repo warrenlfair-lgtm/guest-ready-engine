@@ -1,27 +1,43 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const { escape: esc, completion, renderSchedule, renderProjectItem, projectShareContent, validColorSettings } = ProjectsCore;
+const { escape: esc, completion, budgetCents, budgetSummary, availableSpendingTasks, renderSchedule, renderProjectItem, projectShareContent, validColorSettings } = ProjectsCore;
 const field = (form, name) => form.elements.namedItem(name);
 const projectForm = $("project-form"), taskForm = $("task-form");
 const updateForm = $("update-form"), photoForm = $("photo-form"), itemForm = $("item-form");
+const budgetSettingsForm = $("budget-settings-form"), budgetActualForm = $("budget-actual-form");
 let properties = [], projects = [], tasks = [], updates = [], photos = [], projectItems = [];
 let currentProject = null, editingProject = null, editingTask = null, editingItem = null, activeUser = null, generation = 0;
 let photoUrls = [];
 const defaultPresets = [...$("color-preset").options].filter((option) => option.value).map((option) => ({ name: option.textContent, color: option.value }));
 let colorSettings = null, presets = defaultPresets, settingsGeneration = 0, itemsGeneration = 0;
+let budgetGeneration = 0, budgetProject = null, budgetSettings = null, budgetLines = [], budgetActuals = [], sharedSpending = [], editingBudgetActual = null, editingSharedSpending = null;
 
 function message(text) { $("message").textContent = text; }
+function showProjectSection(name) {
+  const sections = $("detail-view").querySelectorAll("[data-project-section]");
+  if (![...sections].some((section) => section.dataset.projectSection === name)) return;
+  sections.forEach((section) => { section.hidden = section.dataset.projectSection !== name; });
+  $("detail-view").querySelectorAll("[data-section]").forEach((button) => {
+    if (button.dataset.section === name) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+}
 function clearPhotos() { photoUrls.forEach((url) => URL.revokeObjectURL(url)); photoUrls = []; $("photos").replaceChildren(); }
 function clearWorkspace() {
   generation++;
   settingsGeneration++;
   itemsGeneration++;
+  resetBudget();
   activeUser = null; currentProject = null; editingProject = null; editingTask = null; editingItem = null;
   properties = []; projects = []; tasks = []; updates = []; photos = []; projectItems = [];
   colorSettings = null; presets = defaultPresets; renderPresetOptions();
   $("settings-editor").hidden = true; $("preset-fields").replaceChildren(); $("preset-status").textContent = "";
   clearPhotos();
-  for (const id of ["project-cards", "overview", "schedule", "tasks", "updates", "project-items"]) $(id).replaceChildren();
+  for (const id of ["project-cards", "overview", "schedule", "backlog", "tasks", "completed-tasks", "updates", "project-items"]) $(id).replaceChildren();
+  $("backlog-count").textContent = "0";
+  $("backlog-nav-count").textContent = "";
+  $("project-nav-name").textContent = "";
+  showProjectSection("overview");
   for (const form of [projectForm, taskForm, updateForm, photoForm, itemForm]) form.reset();
   $("items-status").textContent = "";
   $("portal-link").value = "";
@@ -71,14 +87,14 @@ function resetProjectForm(project = null) {
   if (project) for (const name of ["property_id", "name", "description", "start_date", "end_date", "approved_amount", "status"]) field(projectForm, name).value = project[name];
   $("project-form-title").textContent = project ? "Edit project" : "New project";
 }
-function listView() { $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = true; $("settings-editor").hidden = true; currentProject = null; resetItem(); projectItems = []; $("project-items").replaceChildren(); clearPhotos(); }
+function listView() { $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = true; $("settings-editor").hidden = true; currentProject = null; resetBudget(); resetItem(); projectItems = []; $("project-items").replaceChildren(); clearPhotos(); }
 
 async function loadList() {
   const version = ++generation;
   const results = await Promise.all([
     supabaseClient.from("properties").select("id, property_name").order("property_name"),
     supabaseClient.from("projects").select("*").is("archived_at", null).order("created_at", { ascending: false }),
-    supabaseClient.from("project_tasks").select("project_id, status, customer_visible"),
+    supabaseClient.from("project_tasks").select("project_id, status, customer_visible, start_date, end_date"),
   ]);
   if (version !== generation) return false;
   const failure = results.find((result) => result.error);
@@ -104,15 +120,28 @@ async function loadDetail(id) {
   if (failure) { showError("Unable to load project", failure.error); return false; }
   if (!results[0].data) { message("Project is unavailable or archived."); listView(); await loadList(); return false; }
   currentProject = { ...results[0].data, property_name: properties.find((p) => p.id === results[0].data.property_id)?.property_name || "Property unavailable" };
+  $("project-nav-name").textContent = currentProject.name;
   tasks = results[1].data; updates = results[2].data; photos = results[3].data;
   $("portal-link").value = results[4].data ? portalUrl(results[4].data) : "";
   $("overview").innerHTML = overview(currentProject, tasks);
   renderSchedule($("schedule"), currentProject, tasks, { showAssignedCrew: true });
-  $("tasks").innerHTML = tasks.map((t) => `<div class="record"><strong>${esc(t.name)}</strong> <span class="badge">${esc(t.status)}</span><small>${esc(t.start_date)} – ${esc(t.end_date)} · ${t.customer_visible ? "Customer visible" : "Internal"}${t.assigned_crew ? ` · ${esc(t.assigned_crew)}` : ""}</small><p class="multiline">${esc(t.description)}</p><button type="button" data-edit-task="${esc(t.id)}">Edit</button> <button type="button" class="danger" data-delete-task="${esc(t.id)}">Delete</button></div>`).join("") || "<p>No tasks yet.</p>";
+  const backlog = tasks.filter((t) => !t.start_date || !t.end_date);
+  const scheduledTasks = tasks.filter((t) => t.start_date && t.end_date && t.status !== "Completed");
+  const completedTasks = tasks.filter((t) => t.status === "Completed");
+  $("backlog-count").textContent = String(backlog.length);
+  $("backlog-nav-count").textContent = backlog.length ? `(${backlog.length})` : "";
+  function taskRecord(t, scheduled) {
+    const visibility = t.customer_visible ? (scheduled ? "Customer visible" : "Customer visible once scheduled") : "Internal";
+    return `<div class="record"><strong>${esc(t.name)}</strong> <span class="badge">${esc(t.status)}</span><small>${scheduled ? `${esc(t.start_date)} – ${esc(t.end_date)} · ` : ""}${visibility}${t.assigned_crew ? ` · ${esc(t.assigned_crew)}` : ""}</small><p class="multiline">${esc(t.description)}</p><button type="button" data-edit-task="${esc(t.id)}">${scheduled ? "Edit" : "Plan / edit"}</button> <button type="button" class="danger" data-delete-task="${esc(t.id)}">Delete</button></div>`;
+  }
+  $("backlog").innerHTML = backlog.map((t) => taskRecord(t, false)).join("") || "<p>No unscheduled tasks.</p>";
+  $("tasks").innerHTML = scheduledTasks.map((t) => taskRecord(t, true)).join("") || "<p>No active scheduled tasks.</p>";
+  $("completed-tasks").innerHTML = completedTasks.map((t) => taskRecord(t, Boolean(t.start_date && t.end_date))).join("") || "<p>No completed tasks yet.</p>";
   $("updates").innerHTML = updates.map((u) => `<div class="record"><strong>${esc(u.update_date)}</strong><p class="multiline">${esc(u.body)}</p><button type="button" class="danger" data-delete-update="${esc(u.id)}">Delete</button></div>`).join("") || "<p>No updates yet.</p>";
   $("list-view").hidden = true; $("detail-view").hidden = false;
   projectItems = []; $("project-items").replaceChildren(); $("items-status").textContent = "Loading project considerations…";
   void loadProjectItems(id, version);
+  void loadBudget(id, version);
   clearPhotos();
   $("photos").innerHTML = photos.map((p) => `<figure><img data-photo="${esc(p.id)}" alt="${esc(p.caption || "Project progress")}"><figcaption>${esc(p.caption)}</figcaption><button type="button" class="danger" data-delete-photo="${esc(p.id)}">Delete</button></figure>`).join("") || "<p>No photographs yet.</p>";
   for (const photo of photos) {
@@ -152,6 +181,214 @@ function resetTask() {
 async function refreshDetail(success) { if (currentProject && await loadDetail(currentProject.id)) message(success); }
 function formValues(form, names) { return Object.fromEntries(names.map((name) => [name, field(form, name).value.trim()])); }
 function validDates(values) { if (values.end_date < values.start_date) { message("End date must be on or after the start date."); return false; } return true; }
+
+function resetBudget() {
+  budgetGeneration++;
+  budgetProject = null; budgetSettings = null; budgetLines = []; budgetActuals = []; sharedSpending = [];
+  editingBudgetActual = null; editingSharedSpending = null;
+  for (const form of [budgetSettingsForm, budgetActualForm]) form.reset();
+  for (const id of ["budget-summary", "budget-task-totals", "budget-actuals", "budget-task-options"]) $(id).replaceChildren();
+  $("budget-content").hidden = true; $("budget-status").textContent = "";
+}
+async function readBudgetRows(fetchPage) {
+  const rows = [];
+  let after = null;
+  for (;;) {
+    const { data, error } = await fetchPage(after);
+    if (error) throw new Error(error.message);
+    if (!Array.isArray(data)) throw new Error("Invalid budget data received");
+    if (!data.length) return rows;
+    for (const row of data) {
+      if (!row.id || (after && row.id <= after)) throw new Error("Budget results were not ordered");
+      after = row.id; rows.push(row);
+    }
+  }
+}
+function renderBudget() {
+  const summary = budgetSummary(budgetSettings, budgetLines, budgetActuals, sharedSpending);
+  const display = (amount) => amount === null ? "Not set" : money(amount / 100);
+  const stat = (label, amount) => `<div>${esc(display(amount))}<span>${esc(label)}</span></div>`;
+  $("budget-summary").innerHTML = `<div class="stats">
+    ${stat("Internal spending budget", summary.budget)}
+    ${stat("Total spent", summary.actual)}${stat("Remaining", summary.remaining)}
+    </div>${summary.percent === null
+      ? `<p>${summary.budget === 0 ? "Budget is zero; a percentage cannot be calculated." : "Set a budget to see the percentage used."}</p>`
+      : `<p><strong>${esc(summary.percent.toFixed(1))}% of budget used${summary.remaining < 0 ? " — over budget" : ""}</strong></p><progress max="100" value="${Math.min(summary.percent, 100)}" aria-label="Budget used"></progress>`}`;
+  $("budget-task-totals").innerHTML = [...summary.taskTotals].map(([taskId, total]) => {
+    const task = tasks.find((entry) => entry.id === taskId);
+    if (!task) throw new Error("Spending references an unavailable task");
+    const percentage = summary.budget ? ` · ${(total / summary.budget * 100).toFixed(1)}% of budget` : "";
+    return `<div class="record"><strong>${esc(task.name)}</strong><small>${esc(money(total / 100))}${esc(percentage)}</small></div>`;
+  }).join("") || "<p>No individual task spending recorded.</p>";
+  if (sharedSpending.some((entry) => entry.task_ids.length > 1)) $("budget-task-totals").innerHTML += "<p>Shared costs appear in spending history and the project total, not in individual task totals.</p>";
+  if (summary.projectWide) $("budget-task-totals").innerHTML += `<div class="record"><strong>Existing project-wide spending</strong><small>${esc(money(summary.projectWide / 100))}</small></div>`;
+  const checked = new Set([...$("budget-task-options").querySelectorAll('input:checked')].map((input) => input.value));
+  if (editingBudgetActual) {
+    const editing = budgetActuals.find((actual) => actual.id === editingBudgetActual);
+    const line = editing && budgetLines.find((item) => item.id === editing.line_id);
+    checked.clear();
+    if (line?.task_id) checked.add(line.task_id);
+  }
+  const availableTasks = availableSpendingTasks(tasks, budgetLines, budgetActuals, sharedSpending, editingSharedSpending, editingBudgetActual);
+  const emptyTasksMessage = !tasks.length ? "Add a task first." : editingBudgetActual ? "This existing entry is project-wide." : "All tasks already have a spending entry.";
+  $("budget-task-options").innerHTML = availableTasks.map((task) => `<label><input type="checkbox" name="task_ids" value="${esc(task.id)}" ${checked.has(task.id) ? "checked" : ""} ${editingBudgetActual ? "disabled" : ""}> ${esc(task.name)}</label>`).join("") || `<p>${emptyTasksMessage}</p>`;
+  const oldEntries = budgetActuals.map((actual) => {
+    const line = budgetLines.find((entry) => entry.id === actual.line_id);
+    const task = tasks.find((entry) => entry.id === line.task_id);
+    const fee = budgetCents(actual.fee);
+    return `<div class="record"><strong>${esc(task ? task.name : "Existing project-wide spending")}</strong><small>Cost ${esc(money(budgetCents(actual.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(actual.amount) + fee) / 100))}</small><button type="button" data-edit-budget-actual="${esc(actual.id)}">Edit</button> <button type="button" class="danger" data-delete-budget-actual="${esc(actual.id)}">Delete</button></div>`;
+  });
+  const sharedEntries = sharedSpending.map((entry) => {
+    const names = entry.task_ids.map((id) => {
+      const task = tasks.find((item) => item.id === id);
+      if (!task) throw new Error("Shared spending references an unavailable task");
+      return task.name;
+    });
+    const label = names.length > 1 ? `Shared: ${names.join(", ")}` : names[0];
+    const fee = budgetCents(entry.fee);
+    return `<div class="record"><strong>${esc(label)}</strong><small>Cost ${esc(money(budgetCents(entry.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(entry.amount) + fee) / 100))}${names.length > 1 ? " · counted once; not split among tasks" : ""}</small><button type="button" data-edit-shared="${esc(entry.id)}">Edit</button> <button type="button" class="danger" data-delete-shared="${esc(entry.id)}">Delete</button></div>`;
+  });
+  $("budget-actuals").innerHTML = [...oldEntries, ...sharedEntries].join("") || "<p>No spending recorded.</p>";
+}
+async function loadBudget(projectId, version, { refreshSettings = false } = {}) {
+  if (budgetProject !== projectId) { resetBudget(); budgetProject = projectId; refreshSettings = true; }
+  const request = ++budgetGeneration;
+  $("budget-status").textContent = "Loading budget…";
+  try {
+    const [settings, lines, actuals, groups, links, fees] = await Promise.all([
+      supabaseClient.from("project_budgets").select("*").eq("project_id", projectId).maybeSingle(),
+      readBudgetRows((after) => {
+        let query = supabaseClient.from("project_budget_lines").select("*").eq("project_id", projectId);
+        if (after) query = query.gt("id", after);
+        return query.order("id").limit(500);
+      }),
+      readBudgetRows((after) => {
+        let query = supabaseClient.from("project_budget_actuals").select("*, project_budget_lines!inner(project_id)").eq("project_budget_lines.project_id", projectId);
+        if (after) query = query.gt("id", after);
+        return query.order("id").limit(500);
+      }),
+      readBudgetRows((after) => {
+        let query = supabaseClient.from("project_shared_spending").select("*").eq("project_id", projectId);
+        if (after) query = query.gt("id", after);
+        return query.order("id").limit(500);
+      }),
+      readBudgetRows((after) => {
+        let query = supabaseClient.from("project_shared_spending_tasks").select("*").eq("project_id", projectId);
+        if (after) query = query.gt("id", after);
+        return query.order("id").limit(500);
+      }),
+      readBudgetRows((after) => {
+        let query = supabaseClient.from("project_legacy_spending_fees").select("*").eq("project_id", projectId);
+        if (after) query = query.gt("id", after);
+        return query.order("id").limit(500);
+      }),
+    ]);
+    if (version !== generation || request !== budgetGeneration || currentProject?.id !== projectId) return;
+    if (settings.error) throw new Error(settings.error.message);
+    if (fees.some((fee) => !actuals.some((actual) => actual.id === fee.id))) throw new Error("Fee references an unavailable spending entry");
+    budgetSettings = settings.data; budgetLines = lines;
+    budgetActuals = actuals.map((actual) => ({ ...actual, fee: fees.find((fee) => fee.id === actual.id)?.fee ?? "0" }));
+    if (links.some((link) => !groups.some((group) => group.id === link.spending_id))) throw new Error("Shared spending task references an unavailable entry");
+    sharedSpending = groups.map((group) => ({ ...group, task_ids: links.filter((link) => link.spending_id === group.id).map((link) => link.task_id) }));
+    if (refreshSettings) {
+      field(budgetSettingsForm, "cost_budget").value = settings.data?.cost_budget ?? "";
+    }
+    renderBudget();
+    $("budget-content").hidden = false;
+    $("budget-status").textContent = settings.data ? "" : "Set an internal cost budget to see budget remaining.";
+  } catch (error) {
+    if (version !== generation || request !== budgetGeneration || currentProject?.id !== projectId) return;
+    $("budget-content").hidden = true;
+    $("budget-status").textContent = `Unable to load budget. Review and apply the project budget, shared spending, and spending fees migrations if not installed: ${error.message}`;
+  }
+}
+
+function clearBudgetActualForm() {
+  budgetActualForm.reset();
+  $("budget-task-options").querySelectorAll('input[type="checkbox"]').forEach((input) => { input.checked = false; });
+  editingBudgetActual = null; editingSharedSpending = null;
+}
+$("cancel-budget-actual").onclick = () => { clearBudgetActualForm(); renderBudget(); };
+budgetSettingsForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!currentProject) return;
+  const values = formValues(budgetSettingsForm, ["cost_budget"]);
+  try {
+    if (budgetSettings && budgetCents(budgetSettings.contingency) > budgetCents(values.cost_budget)) throw new Error("The new budget is below an existing contingency reserve. The reserve was preserved; increase the budget or ask for help updating the reserve.");
+    budgetCents(values.cost_budget);
+  } catch (error) { $("budget-status").textContent = error.message; return; }
+  const projectId = currentProject.id, version = generation;
+  const button = budgetSettingsForm.querySelector('[type=submit]'); button.disabled = true;
+  const { error } = budgetSettings
+    ? await supabaseClient.from("project_budgets").update(values).eq("project_id", projectId).select("project_id").single()
+    : await supabaseClient.from("project_budgets").insert({ project_id: projectId, ...values }).select("project_id").single();
+  button.disabled = false;
+  if (currentProject?.id !== projectId || generation !== version) return;
+  if (error) { $("budget-status").textContent = `Unable to save budget: ${error.message}`; return; }
+  await loadBudget(projectId, version, { refreshSettings: true });
+  if (!$("budget-content").hidden) $("budget-status").textContent = "Budget saved.";
+});
+budgetActualForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!currentProject) return;
+  const projectId = currentProject.id, version = generation;
+  const values = formValues(budgetActualForm, ["amount", "fee"]);
+  if (!values.fee) values.fee = "0";
+  const taskIds = [...$("budget-task-options").querySelectorAll('input:checked')].map((input) => input.value);
+  if (!editingBudgetActual && (!taskIds.length || taskIds.some((id) => !tasks.some((task) => task.id === id)))) {
+    $("budget-status").textContent = "Select at least one task."; return;
+  }
+  try { if (budgetCents(values.amount) <= 0) throw new Error("Actual cost must be greater than zero."); budgetCents(values.fee); }
+  catch (error) { $("budget-status").textContent = error.message; return; }
+  const button = budgetActualForm.querySelector('[type=submit]'); button.disabled = true;
+  const result = editingBudgetActual
+    ? await supabaseClient.rpc("admin_save_project_legacy_spending_with_fee", { target_project: projectId, spending_id: editingBudgetActual, spending_amount: values.amount, spending_fee: values.fee })
+    : await supabaseClient.rpc("admin_save_project_shared_spending_with_fee", { target_project: projectId, spending_id: editingSharedSpending, task_ids: taskIds, spending_amount: values.amount, spending_fee: values.fee });
+  button.disabled = false;
+  if (currentProject?.id !== projectId || generation !== version) return;
+  if (result.error) {
+    $("budget-status").textContent = `Unable to save spending: ${result.error.message}`;
+    return;
+  }
+  clearBudgetActualForm(); await loadBudget(projectId, version);
+});
+$("budget-actuals").addEventListener("click", async (event) => {
+  const shared = sharedSpending.find((item) => item.id === (event.target.dataset.editShared || event.target.dataset.deleteShared));
+  if (shared && currentProject) {
+    if (event.target.dataset.editShared) {
+      editingBudgetActual = null; editingSharedSpending = shared.id;
+      renderBudget();
+      $("budget-task-options").querySelectorAll("input").forEach((input) => { input.checked = shared.task_ids.includes(input.value); });
+      field(budgetActualForm, "amount").value = shared.amount;
+      field(budgetActualForm, "fee").value = shared.fee;
+      budgetActualForm.scrollIntoView({ behavior: "smooth" }); field(budgetActualForm, "amount").focus(); return;
+    }
+    if (!confirm("Delete this spending entry?")) return;
+    const projectId = currentProject.id, version = generation;
+    const { error } = await supabaseClient.rpc("admin_delete_project_shared_spending", { target_project: projectId, spending_id: shared.id });
+    if (currentProject?.id !== projectId || generation !== version) return;
+    if (error) { $("budget-status").textContent = `Unable to delete spending: ${error.message}`; return; }
+    if (editingSharedSpending === shared.id) clearBudgetActualForm();
+    await loadBudget(projectId, version); return;
+  }
+  const actual = budgetActuals.find((item) => item.id === (event.target.dataset.editBudgetActual || event.target.dataset.deleteBudgetActual));
+  if (!actual || !currentProject) return;
+  if (event.target.dataset.editBudgetActual) {
+    editingBudgetActual = actual.id; editingSharedSpending = null;
+    renderBudget();
+    $("budget-status").textContent = "Editing an existing entry: its task cannot be changed here.";
+    field(budgetActualForm, "amount").value = actual.amount;
+    field(budgetActualForm, "fee").value = actual.fee;
+    budgetActualForm.scrollIntoView({ behavior: "smooth" }); field(budgetActualForm, "amount").focus(); return;
+  }
+  if (!confirm("Delete this actual cost?")) return;
+  const projectId = currentProject.id, version = generation;
+  const { error } = await supabaseClient.from("project_budget_actuals").delete().eq("id", actual.id).select("id").single();
+  if (currentProject?.id !== projectId || generation !== version) return;
+  if (error) { $("budget-status").textContent = `Unable to delete actual cost: ${error.message}`; return; }
+  if (editingBudgetActual === actual.id) clearBudgetActualForm();
+  await loadBudget(projectId, version);
+});
 
 $("login").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -209,7 +446,12 @@ $("settings-form").addEventListener("submit", async (event) => {
 });
 $("cancel-project").onclick = () => { $("project-editor").hidden = true; if (currentProject) { $("list-view").hidden = true; $("detail-view").hidden = false; } };
 $("back-projects").onclick = async () => { generation++; listView(); resetTask(); await loadList(); };
-$("project-cards").addEventListener("click", async (e) => { if (e.target.dataset.open) { resetTask(); resetItem(); message(""); await loadDetail(e.target.dataset.open); } });
+$("project-cards").addEventListener("click", async (e) => { if (e.target.dataset.open) { resetTask(); resetItem(); showProjectSection("overview"); message(""); await loadDetail(e.target.dataset.open); } });
+$("detail-view").querySelector(".project-nav").addEventListener("click", (e) => {
+  const button = e.target.closest("button[data-section]");
+  if (button) showProjectSection(button.dataset.section);
+});
+$("add-backlog-task").onclick = () => { showProjectSection("tasks"); field(taskForm, "name").focus(); };
 $("edit-project").onclick = () => { resetProjectForm(currentProject); $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = false; $("project-editor").scrollIntoView(); };
 projectForm.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -239,27 +481,57 @@ taskForm.addEventListener("submit", async (e) => {
   const values = formValues(taskForm, ["name", "description", "start_date", "end_date", "assigned_crew", "color", "status"]);
   values.customer_visible = field(taskForm, "customer_visible").checked;
   values.project_id = currentProject.id;
-  if (!values.name || !validDates(values)) { if (!values.name) message("Enter a task name."); return; }
+  if (!values.name) { message("Enter a task name."); return; }
+  if (Boolean(values.start_date) !== Boolean(values.end_date)) { message("Enter both task dates, or leave both blank for the planning backlog."); return; }
+  if (values.start_date && !validDates(values)) return;
+  values.start_date = values.start_date || null;
+  values.end_date = values.end_date || null;
   const button = taskForm.querySelector('[type=submit]'); button.disabled = true;
   const result = editingTask ? await supabaseClient.from("project_tasks").update(values).eq("id", editingTask).eq("project_id", currentProject.id).select("id").single() : await supabaseClient.from("project_tasks").insert(values).select("id").single();
   button.disabled = false;
-  if (result.error) { showError("Unable to save task", result.error); return; }
+  if (result.error) {
+    if (!values.start_date && result.error.code === "23502") message("Unable to save an unscheduled task. The project backlog SQL migration must be reviewed and applied first.");
+    else showError("Unable to save task", result.error);
+    return;
+  }
   resetTask(); await refreshDetail("Task saved.");
 });
-$("tasks").addEventListener("click", async (e) => {
+async function handleTaskClick(e) {
   const edit = tasks.find((t) => t.id === e.target.dataset.editTask);
   if (edit) {
     editingTask = edit.id;
-    for (const name of ["name", "description", "start_date", "end_date", "assigned_crew", "color", "status"]) field(taskForm, name).value = edit[name];
+    for (const name of ["name", "description", "start_date", "end_date", "assigned_crew", "color", "status"]) field(taskForm, name).value = edit[name] ?? "";
     field(taskForm, "color").dispatchEvent(new Event("input"));
-    field(taskForm, "customer_visible").checked = edit.customer_visible; taskForm.scrollIntoView({ behavior: "smooth" }); return;
+    field(taskForm, "customer_visible").checked = edit.customer_visible;
+    showProjectSection("tasks"); taskForm.scrollIntoView({ behavior: "smooth" }); field(taskForm, "name").focus(); return;
   }
   const id = e.target.dataset.deleteTask;
   if (!id || !confirm("Delete this task?")) return;
+  if (budgetProject === currentProject.id && sharedSpending.some((entry) => entry.task_ids.includes(id))) {
+    message("This task is included in shared spending. Edit or delete that spending entry before deleting the task."); return;
+  }
+  const taskLines = budgetProject === currentProject.id ? budgetLines.filter((line) => line.task_id === id) : [];
+  if (taskLines.length) {
+    if (taskLines.some((line) => budgetCents(line.allocation) !== 0 || budgetActuals.some((actual) => actual.line_id === line.id))) {
+      message("This task has budget records. Remove its spending first; existing nonzero allocations must be reviewed before the task can be deleted."); return;
+    }
+    if (!confirm("This task has empty budget records. Delete those empty records too?")) return;
+    const projectId = currentProject.id;
+    const { error: lineError } = await supabaseClient.from("project_budget_lines").delete().eq("project_id", projectId).in("id", taskLines.map((line) => line.id)).eq("allocation", 0);
+    if (currentProject?.id !== projectId) return;
+    if (lineError) { showError("Unable to remove empty budget records", lineError); return; }
+  }
   const { error } = await supabaseClient.from("project_tasks").delete().eq("id", id).eq("project_id", currentProject.id);
-  if (error) { showError("Unable to delete task", error); return; }
+  if (error) {
+    if (error.code === "23503") message("Unable to delete task because it has budget records. Review its spending and shared costs before deleting it.");
+    else showError("Unable to delete task", error);
+    return;
+  }
   resetTask(); await refreshDetail("Task deleted.");
-});
+}
+$("tasks").addEventListener("click", handleTaskClick);
+$("backlog").addEventListener("click", handleTaskClick);
+$("completed-tasks").addEventListener("click", handleTaskClick);
 $("cancel-item").onclick = resetItem;
 itemForm.addEventListener("submit", async (event) => {
   event.preventDefault();

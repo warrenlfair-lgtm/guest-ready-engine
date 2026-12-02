@@ -13,8 +13,66 @@
     return result;
   }
   function completion(tasks) {
-    const visible = tasks.filter((task) => task.customer_visible !== false);
+    const visible = tasks.filter((task) => task.customer_visible !== false && task.start_date && task.end_date);
     return visible.length ? Math.round(100 * visible.filter((task) => task.status === "Completed").length / visible.length) : 0;
+  }
+  function budgetCents(value) {
+    const text = String(value);
+    if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(text)) throw new Error("Invalid budget amount");
+    const [whole, fraction = ""] = text.split(".");
+    return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  }
+  function budgetSummary(settings, lines, actuals, shared = []) {
+    const linesById = new Map(lines.map((line) => [line.id, line]));
+    const add = (a, b) => {
+      const result = a + b;
+      if (!Number.isSafeInteger(result)) throw new Error("Budget total exceeds supported range");
+      return result;
+    };
+    let actual = 0, projectWide = 0;
+    const taskTotals = new Map();
+    for (const entry of actuals) {
+      const line = linesById.get(entry.line_id);
+      if (!line) throw new Error("Spending references an unavailable budget item");
+      const spent = add(budgetCents(entry.amount), budgetCents(entry.fee ?? "0"));
+      actual = add(actual, spent);
+      if (line.task_id) {
+        taskTotals.set(line.task_id, add(taskTotals.get(line.task_id) || 0, spent));
+      } else projectWide = add(projectWide, spent);
+    }
+    for (const entry of shared) {
+      if (!Array.isArray(entry.task_ids) || !entry.task_ids.length || new Set(entry.task_ids).size !== entry.task_ids.length) throw new Error("Shared spending has invalid tasks");
+      const spent = add(budgetCents(entry.amount), budgetCents(entry.fee ?? "0"));
+      actual = add(actual, spent);
+      if (entry.task_ids.length === 1) {
+        const id = entry.task_ids[0];
+        taskTotals.set(id, add(taskTotals.get(id) || 0, spent));
+      }
+    }
+    const budget = settings ? budgetCents(settings.cost_budget) : null;
+    return { budget, actual, projectWide, taskTotals,
+      remaining: budget === null ? null : budget - actual,
+      percent: budget === null || budget === 0 ? null : actual / budget * 100 };
+  }
+  function availableSpendingTasks(tasks, lines, actuals, shared, editingSharedId = null, editingActualId = null) {
+    const linesById = new Map(lines.map((line) => [line.id, line]));
+    const assigned = new Set();
+    const editingTasks = new Set();
+    for (const actual of actuals) {
+      const line = linesById.get(actual.line_id);
+      if (!line) throw new Error("Spending references an unavailable budget item");
+      if (line.task_id) {
+        assigned.add(line.task_id);
+        if (actual.id === editingActualId) editingTasks.add(line.task_id);
+      }
+    }
+    for (const entry of shared) {
+      for (const id of entry.task_ids) {
+        assigned.add(id);
+        if (entry.id === editingSharedId) editingTasks.add(id);
+      }
+    }
+    return tasks.filter((task) => editingTasks.has(task.id) || (!editingActualId && !assigned.has(task.id)));
   }
   function validColorSettings(data) {
     return data && Number.isInteger(data.revision) && data.revision > 0 &&
@@ -42,7 +100,8 @@
     let pageStart = start;
     const today = new Date();
     const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-    function draw() {
+    const todayDay = dayNumber(todayKey);
+    function draw(scrollToToday = false) {
       const days = [];
       let cursor = pageStart;
       while (cursor <= end && days.length < 45) {
@@ -53,7 +112,7 @@
         const key = dateKey(d);
         const number = workdaysBefore(d + 1) - workdaysBefore(anchor);
         const label = isWorkday(d) ? (number > 0 ? `Day ${number}` : "Before start") : "Weekend";
-        return `<div class="gantt-date${isWorkday(d) ? "" : " weekend"}${key === todayKey ? " today" : ""}">${escape(key)}<small>${label}</small></div>`;
+        return `<div class="gantt-date${isWorkday(d) ? "" : " weekend"}${key === todayKey ? " today" : ""}">${escape(key)}<small>${label}${key === todayKey ? " · Today" : ""}</small></div>`;
       }).join("");
       const rows = scheduled.map((task) => {
         const cells = days.map((d) => {
@@ -62,16 +121,22 @@
           return `<div class="gantt-cell${isWorkday(d) ? "" : " weekend"}${dateKey(d) === todayKey ? " today" : ""}">${active ? `<span class="gantt-bar${task.status === "Completed" ? " done" : ""}" style="background-color:${color}" title="${escape(task.status)}"></span>` : ""}</div>`;
         }).join("");
         const crew = showAssignedCrew && typeof task.assigned_crew === "string" ? task.assigned_crew.trim() : "";
-        return `<div class="gantt-name">${escape(task.name)}<small>${escape(task.status)}</small>${crew ? `<small>Contractor / crew: ${escape(crew)}</small>` : ""}</div>${cells}`;
+        return `<div class="gantt-name">${escape(task.name)}<small>${escape(task.status)}${crew ? ` · ${escape(crew)}` : ""}</small></div>${cells}`;
       }).join("");
-      container.innerHTML = `<div class="gantt-controls"><button type="button" data-page="prev" ${pageStart <= start ? "disabled" : ""}>Previous dates</button><span>Today: ${todayKey} · weekends shaded · completed tasks hatched</span><button type="button" data-page="next" ${next > end ? "disabled" : ""}>Next dates</button></div><div class="gantt-scroll"><div class="gantt-grid" style="grid-template-columns:180px repeat(${days.length},80px)"><div class="gantt-name">Task</div>${columns}${rows}</div></div>`;
+      container.innerHTML = `<div class="gantt-controls"><button type="button" data-page="prev" ${pageStart <= start ? "disabled" : ""}>Previous dates</button><button type="button" data-page="today" ${todayDay < start || todayDay > end ? "disabled" : ""}>Jump to today</button><span>Today: ${todayKey} · weekends shaded · completed tasks hatched</span><button type="button" data-page="next" ${next > end ? "disabled" : ""}>Next dates</button></div><div class="gantt-scroll"><div class="gantt-grid" style="grid-template-columns:220px repeat(${days.length},80px)"><div class="gantt-name gantt-corner">Task</div>${columns}${rows}</div></div>`;
       container.querySelector('[data-page="next"]').onclick = () => { pageStart = next; draw(); };
       container.querySelector('[data-page="prev"]').onclick = () => {
         pageStart = Math.max(start, pageStart - 45);
         draw();
       };
+      container.querySelector('[data-page="today"]').onclick = () => {
+        if (todayDay < start || todayDay > end) return;
+        pageStart = start + Math.floor((todayDay - start) / 45) * 45;
+        draw(true);
+      };
+      if (scrollToToday) container.querySelector(".gantt-scroll").scrollLeft = Math.max(0, (todayDay - pageStart) * 80);
     }
     draw();
   }
-  root.ProjectsCore = { escape, completion, validColorSettings, renderProjectItem, projectShareContent, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
+  root.ProjectsCore = { escape, completion, budgetCents, budgetSummary, availableSpendingTasks, validColorSettings, renderProjectItem, projectShareContent, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
 })(typeof globalThis === "object" ? globalThis : this);
