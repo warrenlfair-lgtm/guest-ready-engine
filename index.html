@@ -609,7 +609,18 @@
       </div>
     </div>
 
+    <p id="laborPaymentMessage" role="status" aria-live="polite"></p>
     <div id="laborReportContainer" class="billing-report-paper"></div>
+    <dialog id="laborPaymentDialog" class="modal-card labor-payment-dialog" aria-labelledby="laborPaymentDialogTitle" aria-describedby="laborPaymentDialogMessage">
+      <form method="dialog">
+        <h2 id="laborPaymentDialogTitle">Confirm labor payment</h2>
+        <p id="laborPaymentDialogMessage"></p>
+        <div class="modal-actions">
+          <button type="submit" value="cancel" class="secondary-btn" autofocus>Cancel</button>
+          <button id="laborPaymentConfirmBtn" type="submit" value="confirm">Mark Paid</button>
+        </div>
+      </form>
+    </dialog>
   </section>
 
   <section id="servicePnlView" class="view-panel">

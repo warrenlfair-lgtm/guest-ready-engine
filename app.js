@@ -9694,13 +9694,28 @@ function getLaborExceptionRows({ startDate, endDate, selectedTechnicianId = "" }
     });
 }
 
+let laborPaymentInProgress = false;
+
+function confirmLaborPayment(message, markAsPaid) {
+  const dialog = document.getElementById("laborPaymentDialog");
+  document.getElementById("laborPaymentDialogMessage").textContent = message;
+  document.getElementById("laborPaymentConfirmBtn").textContent = markAsPaid ? "Mark Paid" : "Reverse Paid";
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
+  });
+}
+
 async function setLaborTaskPaymentStatus(taskId, markAsPaid) {
+  if (laborPaymentInProgress) return;
+  const status = document.getElementById("laborPaymentMessage");
   const normalizedTaskId = String(taskId || "").trim();
-  if (!normalizedTaskId) return;
+  if (!normalizedTaskId) { status.textContent = "Labor task not found."; return; }
 
   const task = cleaningTasks.find((item) => String(item?.id || "") === normalizedTaskId);
   if (!task) {
-    alert("Labor task not found.");
+    status.textContent = "Labor task not found.";
     return;
   }
 
@@ -9712,42 +9727,48 @@ async function setLaborTaskPaymentStatus(taskId, markAsPaid) {
     ? `Mark ${laborAmountLabel} labor for ${propertyName} completed by ${technicianSnapshot} as paid?`
     : `Reverse paid status for ${laborAmountLabel} labor for ${propertyName} completed by ${technicianSnapshot}?`;
 
-  const confirmed = window.confirm(confirmationMessage);
-  if (!confirmed) return;
+  laborPaymentInProgress = true;
+  status.textContent = "";
+  try {
+    const confirmed = await confirmLaborPayment(confirmationMessage, markAsPaid);
+    if (!confirmed) return;
+    status.textContent = "Updating labor payment status…";
+    const paymentPayload = {
+      labor_paid: Boolean(markAsPaid),
+      labor_paid_at: markAsPaid ? new Date().toISOString() : null,
+    };
 
-  const paymentPayload = {
-    labor_paid: Boolean(markAsPaid),
-    labor_paid_at: markAsPaid ? new Date().toISOString() : null,
-  };
+    const { data, error } = await supabaseClient
+      .from("cleaning_tasks")
+      .update(paymentPayload)
+      .eq("id", normalizedTaskId)
+      .select("id, labor_paid, labor_paid_at")
+      .single();
 
-  const { data, error } = await supabaseClient
-    .from("cleaning_tasks")
-    .update(paymentPayload)
-    .eq("id", normalizedTaskId)
-    .select("id, labor_paid, labor_paid_at")
-    .single();
-
-  if (error) {
-    const message = String(error.message || "");
-    const lowerMessage = message.toLowerCase();
-    if (lowerMessage.includes("labor_paid") || lowerMessage.includes("labor_paid_at")) {
-      alert("Labor payment columns are missing in your database. Run the labor payment migration, then try again.");
+    if (error) {
+      const message = String(error.message || "");
+      const lowerMessage = message.toLowerCase();
+      status.textContent = lowerMessage.includes("labor_paid") || lowerMessage.includes("labor_paid_at")
+        ? "Labor payment columns are missing in your database. Run the labor payment migration, then try again."
+        : `Could not update labor payment status: ${message}`;
       return;
     }
-    alert(`Could not update labor payment status: ${message}`);
-    return;
+    if (!data || data.labor_paid !== Boolean(markAsPaid)) throw new Error("The updated payment status was not returned.");
+    const rowIndex = cleaningTasks.findIndex((item) => String(item?.id || "") === normalizedTaskId);
+    if (rowIndex >= 0) {
+      cleaningTasks[rowIndex] = {
+        ...cleaningTasks[rowIndex],
+        labor_paid: data.labor_paid,
+        labor_paid_at: data.labor_paid_at || null,
+      };
+    }
+    renderLaborReport();
+    status.textContent = markAsPaid ? "Labor marked paid." : "Labor payment status reversed.";
+  } catch (error) {
+    status.textContent = `Could not update labor payment status: ${error.message}`;
+  } finally {
+    laborPaymentInProgress = false;
   }
-
-  const rowIndex = cleaningTasks.findIndex((item) => String(item?.id || "") === normalizedTaskId);
-  if (rowIndex >= 0) {
-    cleaningTasks[rowIndex] = {
-      ...cleaningTasks[rowIndex],
-      labor_paid: data?.labor_paid === true,
-      labor_paid_at: data?.labor_paid_at || null,
-    };
-  }
-
-  renderLaborReport();
 }
 
 window.setLaborTaskPaymentStatus = setLaborTaskPaymentStatus;

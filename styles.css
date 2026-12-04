@@ -3443,6 +3443,15 @@ textarea{
     background: #ffffff;
 }
 
+.labor-payment-dialog {
+    max-width: min(480px, calc(100vw - 32px));
+    border: 0;
+}
+
+.labor-payment-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.6);
+}
+
 .service-pnl-summary-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
