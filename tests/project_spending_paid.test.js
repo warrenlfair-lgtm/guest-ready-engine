@@ -9,10 +9,10 @@ const rendered = {};
 const renderElements = Object.fromEntries(["budget-summary", "budget-task-totals", "budget-task-options", "budget-actuals"]
   .map((id) => [id, { innerHTML: "", querySelectorAll: () => [] }]));
 const core = ProjectsCore;
-new Function("$", "budgetSummary", "budgetCents", "availableSpendingTasks", "esc", "money",
+new Function("$", "budgetSummary", "budgetCents", "availableSpendingTasks", "esc", "money", "savingSpendingNotes", "currentProject",
   "budgetSettings", "budgetLines", "budgetActuals", "sharedSpending", "tasks", "editingBudgetActual", "editingSharedSpending",
   `${source.slice(renderStart, renderEnd)}; renderBudget();`)(
-  (id) => renderElements[id], core.budgetSummary, core.budgetCents, core.availableSpendingTasks, core.escape, (n) => `$${n}`,
+  (id) => renderElements[id], core.budgetSummary, core.budgetCents, core.availableSpendingTasks, core.escape, (n) => `$${n}`, new Set(), { id: "project" },
   { cost_budget: "1000" }, [{ id: "line", task_id: "a" }], [{ id: "legacy", line_id: "line", amount: "20", fee: "0", paid: true }],
   [{ id: "shared", task_ids: ["a", "b"], amount: "100", fee: "10", paid: false }],
   [{ id: "a", name: "One" }, { id: "b", name: "Two" }], null, null,

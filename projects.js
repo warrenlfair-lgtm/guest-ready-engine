@@ -204,6 +204,7 @@ async function readBudgetRows(fetchPage) {
     }
   }
 }
+const savingSpendingNotes = new Set();
 function renderBudget() {
   const summary = budgetSummary(budgetSettings, budgetLines, budgetActuals, sharedSpending);
   const display = (amount) => amount === null ? "Not set" : money(amount / 100);
@@ -232,12 +233,18 @@ function renderBudget() {
   const availableTasks = availableSpendingTasks(tasks, budgetLines, budgetActuals, sharedSpending, editingSharedSpending, editingBudgetActual);
   const emptyTasksMessage = !tasks.length ? "Add a task first." : editingBudgetActual ? "This existing entry is project-wide." : "All tasks already have a spending entry.";
   $("budget-task-options").innerHTML = availableTasks.map((task) => `<label><input type="checkbox" name="task_ids" value="${esc(task.id)}" ${checked.has(task.id) ? "checked" : ""} ${editingBudgetActual ? "disabled" : ""}> ${esc(task.name)}</label>`).join("") || `<p>${emptyTasksMessage}</p>`;
+  const noteDrafts = new Map([...$("budget-actuals").querySelectorAll("textarea[data-note-type]")]
+    .filter((input) => input.value !== decodeURIComponent(input.dataset.noteSaved))
+    .map((input) => [`${input.dataset.noteType}:${input.dataset.noteId}`, input.value]));
+  const noteForm = (type, entry, name) => `<form class="spending-note" data-note-form data-note-type="${esc(type)}" data-note-id="${esc(entry.id)}">
+    <label>Internal note<textarea data-note-type="${esc(type)}" data-note-id="${esc(entry.id)}" data-note-saved="${esc(encodeURIComponent(entry.note ?? ""))}" aria-label="Internal note: ${esc(name)}" rows="2" maxlength="1000" placeholder="e.g. Partial payment made" ${savingSpendingNotes.has(`${currentProject.id}:${type}:${entry.id}`) ? "disabled" : ""}>${esc(noteDrafts.get(`${type}:${entry.id}`) ?? entry.note ?? "")}</textarea></label>
+    <button type="submit" class="secondary" ${savingSpendingNotes.has(`${currentProject.id}:${type}:${entry.id}`) ? "disabled" : ""}>Save note</button> <span role="status" aria-live="polite"></span></form>`;
   const oldEntries = budgetActuals.map((actual) => {
     const line = budgetLines.find((entry) => entry.id === actual.line_id);
     const task = tasks.find((entry) => entry.id === line.task_id);
     const fee = budgetCents(actual.fee);
     const name = task ? task.name : "Existing project-wide spending";
-    return `<div class="record"><strong>${esc(name)}</strong><small>Cost ${esc(money(budgetCents(actual.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(actual.amount) + fee) / 100))}</small><label class="spending-paid"><input type="checkbox" data-paid-type="legacy" data-paid-id="${esc(actual.id)}" aria-label="Paid: ${esc(name)}" ${actual.paid ? "checked" : ""}> Paid</label><button type="button" data-edit-budget-actual="${esc(actual.id)}">Edit</button> <button type="button" class="danger" data-delete-budget-actual="${esc(actual.id)}">Delete</button></div>`;
+    return `<div class="record"><strong>${esc(name)}</strong><small>Cost ${esc(money(budgetCents(actual.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(actual.amount) + fee) / 100))}</small><label class="spending-paid"><input type="checkbox" data-paid-type="legacy" data-paid-id="${esc(actual.id)}" aria-label="Paid: ${esc(name)}" ${actual.paid ? "checked" : ""}> Paid</label><button type="button" data-edit-budget-actual="${esc(actual.id)}">Edit</button> <button type="button" class="danger" data-delete-budget-actual="${esc(actual.id)}">Delete</button>${noteForm("legacy", actual, name)}</div>`;
   });
   const sharedEntries = sharedSpending.map((entry) => {
     const names = entry.task_ids.map((id) => {
@@ -247,7 +254,7 @@ function renderBudget() {
     });
     const label = names.length > 1 ? `Shared: ${names.join(", ")}` : names[0];
     const fee = budgetCents(entry.fee);
-    return `<div class="record"><strong>${esc(label)}</strong><small>Cost ${esc(money(budgetCents(entry.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(entry.amount) + fee) / 100))}${names.length > 1 ? " · counted once; not split among tasks" : ""}</small><label class="spending-paid"><input type="checkbox" data-paid-type="shared" data-paid-id="${esc(entry.id)}" aria-label="Paid: ${esc(label)}" ${entry.paid ? "checked" : ""}> Paid</label><button type="button" data-edit-shared="${esc(entry.id)}">Edit</button> <button type="button" class="danger" data-delete-shared="${esc(entry.id)}">Delete</button></div>`;
+    return `<div class="record"><strong>${esc(label)}</strong><small>Cost ${esc(money(budgetCents(entry.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(entry.amount) + fee) / 100))}${names.length > 1 ? " · counted once; not split among tasks" : ""}</small><label class="spending-paid"><input type="checkbox" data-paid-type="shared" data-paid-id="${esc(entry.id)}" aria-label="Paid: ${esc(label)}" ${entry.paid ? "checked" : ""}> Paid</label><button type="button" data-edit-shared="${esc(entry.id)}">Edit</button> <button type="button" class="danger" data-delete-shared="${esc(entry.id)}">Delete</button>${noteForm("shared", entry, label)}</div>`;
   });
   $("budget-actuals").innerHTML = [...oldEntries, ...sharedEntries].join("") || "<p>No spending recorded.</p>";
 }
@@ -256,7 +263,7 @@ async function loadBudget(projectId, version, { refreshSettings = false } = {}) 
   const request = ++budgetGeneration;
   $("budget-status").textContent = "Loading budget…";
   try {
-    const [settings, lines, actuals, groups, links, fees, payments] = await Promise.all([
+    const [settings, lines, actuals, groups, links, fees, payments, notes] = await Promise.all([
       supabaseClient.from("project_budgets").select("*").eq("project_id", projectId).maybeSingle(),
       readBudgetRows((after) => {
         let query = supabaseClient.from("project_budget_lines").select("*").eq("project_id", projectId);
@@ -288,15 +295,21 @@ async function loadBudget(projectId, version, { refreshSettings = false } = {}) 
         if (after) query = query.gt("id", after);
         return query.order("id").limit(500);
       }),
+      readBudgetRows((after) => {
+        let query = supabaseClient.from("project_spending_notes").select("*").eq("project_id", projectId);
+        if (after) query = query.gt("id", after);
+        return query.order("id").limit(500);
+      }),
     ]);
     if (version !== generation || request !== budgetGeneration || currentProject?.id !== projectId) return;
     if (settings.error) throw new Error(settings.error.message);
     if (fees.some((fee) => !actuals.some((actual) => actual.id === fee.id))) throw new Error("Fee references an unavailable spending entry");
     budgetSettings = settings.data; budgetLines = lines;
     if (payments.some((payment) => payment.legacy_actual_id ? !actuals.some((actual) => actual.id === payment.legacy_actual_id) : !groups.some((group) => group.id === payment.shared_spending_id))) throw new Error("Payment status references an unavailable spending entry");
-    budgetActuals = actuals.map((actual) => ({ ...actual, fee: fees.find((fee) => fee.id === actual.id)?.fee ?? "0", paid: payments.some((payment) => payment.legacy_actual_id === actual.id) }));
+    if (notes.some((note) => note.legacy_actual_id ? !actuals.some((actual) => actual.id === note.legacy_actual_id) : !groups.some((group) => group.id === note.shared_spending_id))) throw new Error("Note references an unavailable spending entry");
+    budgetActuals = actuals.map((actual) => ({ ...actual, fee: fees.find((fee) => fee.id === actual.id)?.fee ?? "0", paid: payments.some((payment) => payment.legacy_actual_id === actual.id), note: notes.find((note) => note.legacy_actual_id === actual.id)?.note ?? "" }));
     if (links.some((link) => !groups.some((group) => group.id === link.spending_id))) throw new Error("Shared spending task references an unavailable entry");
-    sharedSpending = groups.map((group) => ({ ...group, task_ids: links.filter((link) => link.spending_id === group.id).map((link) => link.task_id), paid: payments.some((payment) => payment.shared_spending_id === group.id) }));
+    sharedSpending = groups.map((group) => ({ ...group, task_ids: links.filter((link) => link.spending_id === group.id).map((link) => link.task_id), paid: payments.some((payment) => payment.shared_spending_id === group.id), note: notes.find((note) => note.shared_spending_id === group.id)?.note ?? "" }));
     if (refreshSettings) {
       field(budgetSettingsForm, "cost_budget").value = settings.data?.cost_budget ?? "";
     }
@@ -306,7 +319,7 @@ async function loadBudget(projectId, version, { refreshSettings = false } = {}) 
   } catch (error) {
     if (version !== generation || request !== budgetGeneration || currentProject?.id !== projectId) return;
     $("budget-content").hidden = true;
-    $("budget-status").textContent = `Unable to load budget. Review and apply the project budget, shared spending, spending fees, and spending paid migrations if not installed: ${error.message}`;
+    $("budget-status").textContent = `Unable to load budget. Review and apply the project budget, shared spending, spending fees, spending paid, and spending notes migrations if not installed: ${error.message}`;
   }
 }
 
@@ -358,6 +371,57 @@ budgetActualForm.addEventListener("submit", async (event) => {
     return;
   }
   clearBudgetActualForm(); await loadBudget(projectId, version);
+});
+$("budget-actuals").addEventListener("submit", async (event) => {
+  const form = event.target;
+  if (!form.matches("form[data-note-form]")) return;
+  event.preventDefault();
+  if (!currentProject) return;
+  const { noteType: type, noteId: id } = form.dataset;
+  const entry = (type === "legacy" ? budgetActuals : type === "shared" ? sharedSpending : []).find((item) => item.id === id);
+  const status = form.querySelector('[role="status"]');
+  if (!entry) { status.textContent = "Spending entry not found. Reload and try again."; return; }
+  const input = form.querySelector("textarea"), button = form.querySelector('button[type="submit"]');
+  const note = input.value, projectId = currentProject.id, version = generation;
+  const key = `${projectId}:${type}:${id}`;
+  if (savingSpendingNotes.has(key)) return;
+  savingSpendingNotes.add(key);
+  input.disabled = true; button.disabled = true; status.textContent = "Saving…";
+  try {
+    const { data, error } = await supabaseClient.rpc("admin_save_project_spending_note", {
+      target_project: projectId, spending_id: id, spending_type: type, note_text: note,
+    });
+    if (error) throw new Error(error.message);
+    if (data !== note) throw new Error("The saved note was not returned.");
+    if (currentProject?.id !== projectId || generation !== version) return;
+    const currentEntry = (type === "legacy" ? budgetActuals : sharedSpending).find((item) => item.id === id);
+    if (currentEntry) currentEntry.note = note;
+    await loadBudget(projectId, version);
+    if (currentProject?.id !== projectId || generation !== version) return;
+    const currentForm = [...$("budget-actuals").querySelectorAll("form[data-note-form]")]
+      .find((item) => item.dataset.noteType === type && item.dataset.noteId === id);
+    if (currentForm) {
+      currentForm.querySelector("textarea").dataset.noteSaved = encodeURIComponent(note);
+      currentForm.querySelector('[role="status"]').textContent = $("budget-content").hidden ? "Note saved, but the budget could not be reloaded." : "Note saved.";
+    }
+  } catch (error) {
+    if (currentProject?.id === projectId && generation === version) {
+      const currentForm = [...$("budget-actuals").querySelectorAll("form[data-note-form]")]
+        .find((item) => item.dataset.noteType === type && item.dataset.noteId === id);
+      if (currentForm) currentForm.querySelector('[role="status"]').textContent = `Unable to save note: ${error.message}`;
+      else $("budget-status").textContent = `Unable to save note: ${error.message}`;
+    }
+  } finally {
+    savingSpendingNotes.delete(key);
+    if (currentProject?.id === projectId && generation === version) {
+      const currentForm = [...$("budget-actuals").querySelectorAll("form[data-note-form]")]
+        .find((item) => item.dataset.noteType === type && item.dataset.noteId === id);
+      if (currentForm) {
+        currentForm.querySelector("textarea").disabled = false;
+        currentForm.querySelector('button[type="submit"]').disabled = false;
+      }
+    }
+  }
 });
 $("budget-actuals").addEventListener("change", async (event) => {
   const input = event.target;
