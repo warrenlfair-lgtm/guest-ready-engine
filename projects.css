@@ -27,6 +27,7 @@ input:not([type=checkbox]), select, textarea { display: block; width: 100%; padd
 input[type=color] { height: 42px; }
 #budget-task-options { max-height: 220px; overflow-y: auto; }
 #budget-task-options label { font-weight: normal; margin: 6px 0; }
+.spending-paid { display: flex; align-items: center; gap: 7px; width: fit-content; }
 textarea { resize: vertical; }
 .form-grid, .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
 .preset-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 12px; }

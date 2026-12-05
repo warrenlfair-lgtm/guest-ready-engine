@@ -236,7 +236,8 @@ function renderBudget() {
     const line = budgetLines.find((entry) => entry.id === actual.line_id);
     const task = tasks.find((entry) => entry.id === line.task_id);
     const fee = budgetCents(actual.fee);
-    return `<div class="record"><strong>${esc(task ? task.name : "Existing project-wide spending")}</strong><small>Cost ${esc(money(budgetCents(actual.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(actual.amount) + fee) / 100))}</small><button type="button" data-edit-budget-actual="${esc(actual.id)}">Edit</button> <button type="button" class="danger" data-delete-budget-actual="${esc(actual.id)}">Delete</button></div>`;
+    const name = task ? task.name : "Existing project-wide spending";
+    return `<div class="record"><strong>${esc(name)}</strong><small>Cost ${esc(money(budgetCents(actual.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(actual.amount) + fee) / 100))}</small><label class="spending-paid"><input type="checkbox" data-paid-type="legacy" data-paid-id="${esc(actual.id)}" aria-label="Paid: ${esc(name)}" ${actual.paid ? "checked" : ""}> Paid</label><button type="button" data-edit-budget-actual="${esc(actual.id)}">Edit</button> <button type="button" class="danger" data-delete-budget-actual="${esc(actual.id)}">Delete</button></div>`;
   });
   const sharedEntries = sharedSpending.map((entry) => {
     const names = entry.task_ids.map((id) => {
@@ -246,7 +247,7 @@ function renderBudget() {
     });
     const label = names.length > 1 ? `Shared: ${names.join(", ")}` : names[0];
     const fee = budgetCents(entry.fee);
-    return `<div class="record"><strong>${esc(label)}</strong><small>Cost ${esc(money(budgetCents(entry.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(entry.amount) + fee) / 100))}${names.length > 1 ? " · counted once; not split among tasks" : ""}</small><button type="button" data-edit-shared="${esc(entry.id)}">Edit</button> <button type="button" class="danger" data-delete-shared="${esc(entry.id)}">Delete</button></div>`;
+    return `<div class="record"><strong>${esc(label)}</strong><small>Cost ${esc(money(budgetCents(entry.amount) / 100))} + fee ${esc(money(fee / 100))} = ${esc(money((budgetCents(entry.amount) + fee) / 100))}${names.length > 1 ? " · counted once; not split among tasks" : ""}</small><label class="spending-paid"><input type="checkbox" data-paid-type="shared" data-paid-id="${esc(entry.id)}" aria-label="Paid: ${esc(label)}" ${entry.paid ? "checked" : ""}> Paid</label><button type="button" data-edit-shared="${esc(entry.id)}">Edit</button> <button type="button" class="danger" data-delete-shared="${esc(entry.id)}">Delete</button></div>`;
   });
   $("budget-actuals").innerHTML = [...oldEntries, ...sharedEntries].join("") || "<p>No spending recorded.</p>";
 }
@@ -255,7 +256,7 @@ async function loadBudget(projectId, version, { refreshSettings = false } = {}) 
   const request = ++budgetGeneration;
   $("budget-status").textContent = "Loading budget…";
   try {
-    const [settings, lines, actuals, groups, links, fees] = await Promise.all([
+    const [settings, lines, actuals, groups, links, fees, payments] = await Promise.all([
       supabaseClient.from("project_budgets").select("*").eq("project_id", projectId).maybeSingle(),
       readBudgetRows((after) => {
         let query = supabaseClient.from("project_budget_lines").select("*").eq("project_id", projectId);
@@ -282,14 +283,20 @@ async function loadBudget(projectId, version, { refreshSettings = false } = {}) 
         if (after) query = query.gt("id", after);
         return query.order("id").limit(500);
       }),
+      readBudgetRows((after) => {
+        let query = supabaseClient.from("project_spending_paid").select("*").eq("project_id", projectId);
+        if (after) query = query.gt("id", after);
+        return query.order("id").limit(500);
+      }),
     ]);
     if (version !== generation || request !== budgetGeneration || currentProject?.id !== projectId) return;
     if (settings.error) throw new Error(settings.error.message);
     if (fees.some((fee) => !actuals.some((actual) => actual.id === fee.id))) throw new Error("Fee references an unavailable spending entry");
     budgetSettings = settings.data; budgetLines = lines;
-    budgetActuals = actuals.map((actual) => ({ ...actual, fee: fees.find((fee) => fee.id === actual.id)?.fee ?? "0" }));
+    if (payments.some((payment) => payment.legacy_actual_id ? !actuals.some((actual) => actual.id === payment.legacy_actual_id) : !groups.some((group) => group.id === payment.shared_spending_id))) throw new Error("Payment status references an unavailable spending entry");
+    budgetActuals = actuals.map((actual) => ({ ...actual, fee: fees.find((fee) => fee.id === actual.id)?.fee ?? "0", paid: payments.some((payment) => payment.legacy_actual_id === actual.id) }));
     if (links.some((link) => !groups.some((group) => group.id === link.spending_id))) throw new Error("Shared spending task references an unavailable entry");
-    sharedSpending = groups.map((group) => ({ ...group, task_ids: links.filter((link) => link.spending_id === group.id).map((link) => link.task_id) }));
+    sharedSpending = groups.map((group) => ({ ...group, task_ids: links.filter((link) => link.spending_id === group.id).map((link) => link.task_id), paid: payments.some((payment) => payment.shared_spending_id === group.id) }));
     if (refreshSettings) {
       field(budgetSettingsForm, "cost_budget").value = settings.data?.cost_budget ?? "";
     }
@@ -299,7 +306,7 @@ async function loadBudget(projectId, version, { refreshSettings = false } = {}) 
   } catch (error) {
     if (version !== generation || request !== budgetGeneration || currentProject?.id !== projectId) return;
     $("budget-content").hidden = true;
-    $("budget-status").textContent = `Unable to load budget. Review and apply the project budget, shared spending, and spending fees migrations if not installed: ${error.message}`;
+    $("budget-status").textContent = `Unable to load budget. Review and apply the project budget, shared spending, spending fees, and spending paid migrations if not installed: ${error.message}`;
   }
 }
 
@@ -351,6 +358,40 @@ budgetActualForm.addEventListener("submit", async (event) => {
     return;
   }
   clearBudgetActualForm(); await loadBudget(projectId, version);
+});
+$("budget-actuals").addEventListener("change", async (event) => {
+  const input = event.target;
+  const type = input.dataset.paidType;
+  if (!["legacy", "shared"].includes(type) || !currentProject) return;
+  const entry = (type === "legacy" ? budgetActuals : sharedSpending).find((item) => item.id === input.dataset.paidId);
+  if (!entry) {
+    input.checked = false;
+    $("budget-status").textContent = "Spending entry not found. Reload the budget and try again.";
+    return;
+  }
+  const desired = input.checked, previous = entry.paid;
+  const projectId = currentProject.id, version = generation;
+  const checkboxes = [...$("budget-actuals").querySelectorAll('input[data-paid-type]')];
+  checkboxes.forEach((checkbox) => { checkbox.disabled = true; });
+  $("budget-status").textContent = "Saving payment status…";
+  try {
+    const { data, error } = await supabaseClient.rpc("admin_set_project_spending_paid", {
+      target_project: projectId, spending_id: entry.id, spending_type: type, is_paid: desired,
+    });
+    if (error) throw new Error(error.message);
+    if (data !== desired) throw new Error("The updated payment status was not returned.");
+    if (currentProject?.id !== projectId || generation !== version) return;
+    await loadBudget(projectId, version);
+    if (currentProject?.id === projectId && generation === version && !$("budget-content").hidden) {
+      $("budget-status").textContent = desired ? "Marked paid." : "Marked unpaid.";
+    }
+  } catch (error) {
+    if (currentProject?.id !== projectId || generation !== version) return;
+    input.checked = previous;
+    $("budget-status").textContent = `Unable to save payment status: ${error.message}`;
+  } finally {
+    checkboxes.forEach((checkbox) => { checkbox.disabled = false; });
+  }
 });
 $("budget-actuals").addEventListener("click", async (event) => {
   const shared = sharedSpending.find((item) => item.id === (event.target.dataset.editShared || event.target.dataset.deleteShared));
