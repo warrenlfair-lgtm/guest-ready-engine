@@ -29,12 +29,14 @@
       if (!Number.isSafeInteger(result)) throw new Error("Budget total exceeds supported range");
       return result;
     };
-    let actual = 0, projectWide = 0;
+    let actual = 0, projectWide = 0, totalFees = 0;
     const taskTotals = new Map();
     for (const entry of actuals) {
       const line = linesById.get(entry.line_id);
       if (!line) throw new Error("Spending references an unavailable budget item");
-      const spent = add(budgetCents(entry.amount), budgetCents(entry.fee ?? "0"));
+      const fee = budgetCents(entry.fee ?? "0");
+      totalFees = add(totalFees, fee);
+      const spent = add(budgetCents(entry.amount), fee);
       actual = add(actual, spent);
       if (line.task_id) {
         taskTotals.set(line.task_id, add(taskTotals.get(line.task_id) || 0, spent));
@@ -42,7 +44,9 @@
     }
     for (const entry of shared) {
       if (!Array.isArray(entry.task_ids) || !entry.task_ids.length || new Set(entry.task_ids).size !== entry.task_ids.length) throw new Error("Shared spending has invalid tasks");
-      const spent = add(budgetCents(entry.amount), budgetCents(entry.fee ?? "0"));
+      const fee = budgetCents(entry.fee ?? "0");
+      totalFees = add(totalFees, fee);
+      const spent = add(budgetCents(entry.amount), fee);
       actual = add(actual, spent);
       if (entry.task_ids.length === 1) {
         const id = entry.task_ids[0];
@@ -50,7 +54,7 @@
       }
     }
     const budget = settings ? budgetCents(settings.cost_budget) : null;
-    return { budget, actual, projectWide, taskTotals,
+    return { budget, actual, projectWide, taskTotals, totalFees,
       remaining: budget === null ? null : budget - actual,
       percent: budget === null || budget === 0 ? null : actual / budget * 100 };
   }
@@ -73,6 +77,19 @@
       }
     }
     return tasks.filter((task) => editingTasks.has(task.id) || (!editingActualId && !assigned.has(task.id)));
+  }
+  function groupTasksByPhase(tasks, phases, assignments) {
+    const phaseIds = new Set(phases.map((phase) => phase.id));
+    const assigned = new Map();
+    for (const assignment of assignments) {
+      if (!phaseIds.has(assignment.phase_id) || assigned.has(assignment.task_id)) throw new Error("Invalid task phase assignment");
+      assigned.set(assignment.task_id, assignment.phase_id);
+    }
+    const groups = phases.map((phase) => ({ name: phase.name, tasks: [] }));
+    const unassigned = { name: "Unassigned", tasks: [] };
+    const byId = new Map(phases.map((phase, index) => [phase.id, groups[index]]));
+    for (const task of tasks) (byId.get(assigned.get(task.id)) || unassigned).tasks.push(task);
+    return [...groups, unassigned].filter((group) => group.tasks.length);
   }
   function validColorSettings(data) {
     return data && Number.isInteger(data.revision) && data.revision > 0 &&
@@ -138,5 +155,5 @@
     }
     draw();
   }
-  root.ProjectsCore = { escape, completion, budgetCents, budgetSummary, availableSpendingTasks, validColorSettings, renderProjectItem, projectShareContent, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
+  root.ProjectsCore = { escape, completion, budgetCents, budgetSummary, availableSpendingTasks, groupTasksByPhase, validColorSettings, renderProjectItem, projectShareContent, renderSchedule, dayNumber, dateKey, isWorkday, workdaysBefore };
 })(typeof globalThis === "object" ? globalThis : this);

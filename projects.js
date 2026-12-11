@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const { escape: esc, completion, budgetCents, budgetSummary, availableSpendingTasks, renderSchedule, renderProjectItem, projectShareContent, validColorSettings } = ProjectsCore;
+const { escape: esc, completion, budgetCents, budgetSummary, availableSpendingTasks, groupTasksByPhase, renderSchedule, renderProjectItem, projectShareContent, validColorSettings } = ProjectsCore;
 const field = (form, name) => form.elements.namedItem(name);
 const projectForm = $("project-form"), taskForm = $("task-form");
 const updateForm = $("update-form"), photoForm = $("photo-form"), itemForm = $("item-form");
@@ -11,6 +11,8 @@ let photoUrls = [];
 const defaultPresets = [...$("color-preset").options].filter((option) => option.value).map((option) => ({ name: option.textContent, color: option.value }));
 let colorSettings = null, presets = defaultPresets, settingsGeneration = 0, itemsGeneration = 0;
 let budgetGeneration = 0, budgetProject = null, budgetSettings = null, budgetLines = [], budgetActuals = [], sharedSpending = [], editingBudgetActual = null, editingSharedSpending = null;
+let phases = [], taskPhases = [], phasesReady = false, editingPhase = null, phasesGeneration = 0;
+const phaseForm = $("phase-form");
 
 function message(text) { $("message").textContent = text; }
 function showProjectSection(name) {
@@ -28,6 +30,7 @@ function clearWorkspace() {
   settingsGeneration++;
   itemsGeneration++;
   resetBudget();
+  resetPhases();
   activeUser = null; currentProject = null; editingProject = null; editingTask = null; editingItem = null;
   properties = []; projects = []; tasks = []; updates = []; photos = []; projectItems = [];
   colorSettings = null; presets = defaultPresets; renderPresetOptions();
@@ -87,7 +90,7 @@ function resetProjectForm(project = null) {
   if (project) for (const name of ["property_id", "name", "description", "start_date", "end_date", "approved_amount", "status"]) field(projectForm, name).value = project[name];
   $("project-form-title").textContent = project ? "Edit project" : "New project";
 }
-function listView() { $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = true; $("settings-editor").hidden = true; currentProject = null; resetBudget(); resetItem(); projectItems = []; $("project-items").replaceChildren(); clearPhotos(); }
+function listView() { $("detail-view").hidden = true; $("list-view").hidden = false; $("project-editor").hidden = true; $("settings-editor").hidden = true; currentProject = null; resetBudget(); resetPhases(); resetItem(); projectItems = []; $("project-items").replaceChildren(); clearPhotos(); }
 
 async function loadList() {
   const version = ++generation;
@@ -108,6 +111,8 @@ async function loadList() {
 }
 async function loadDetail(id) {
   const version = ++generation;
+  const previousPhase = currentProject?.id === id && editingTask ? field(taskForm, "phase_id").value : null;
+  resetPhases();
   const results = await Promise.all([
     supabaseClient.from("projects").select("*").eq("id", id).is("archived_at", null).maybeSingle(),
     supabaseClient.from("project_tasks").select("*").eq("project_id", id).order("start_date"),
@@ -125,18 +130,8 @@ async function loadDetail(id) {
   $("portal-link").value = results[4].data ? portalUrl(results[4].data) : "";
   $("overview").innerHTML = overview(currentProject, tasks);
   renderSchedule($("schedule"), currentProject, tasks, { showAssignedCrew: true });
-  const backlog = tasks.filter((t) => !t.start_date || !t.end_date);
-  const scheduledTasks = tasks.filter((t) => t.start_date && t.end_date && t.status !== "Completed");
-  const completedTasks = tasks.filter((t) => t.status === "Completed");
-  $("backlog-count").textContent = String(backlog.length);
-  $("backlog-nav-count").textContent = backlog.length ? `(${backlog.length})` : "";
-  function taskRecord(t, scheduled) {
-    const visibility = t.customer_visible ? (scheduled ? "Customer visible" : "Customer visible once scheduled") : "Internal";
-    return `<div class="record"><strong>${esc(t.name)}</strong> <span class="badge">${esc(t.status)}</span><small>${scheduled ? `${esc(t.start_date)} – ${esc(t.end_date)} · ` : ""}${visibility}${t.assigned_crew ? ` · ${esc(t.assigned_crew)}` : ""}</small><p class="multiline">${esc(t.description)}</p><button type="button" data-edit-task="${esc(t.id)}">${scheduled ? "Edit" : "Plan / edit"}</button> <button type="button" class="danger" data-delete-task="${esc(t.id)}">Delete</button></div>`;
-  }
-  $("backlog").innerHTML = backlog.map((t) => taskRecord(t, false)).join("") || "<p>No unscheduled tasks.</p>";
-  $("tasks").innerHTML = scheduledTasks.map((t) => taskRecord(t, true)).join("") || "<p>No active scheduled tasks.</p>";
-  $("completed-tasks").innerHTML = completedTasks.map((t) => taskRecord(t, Boolean(t.start_date && t.end_date))).join("") || "<p>No completed tasks yet.</p>";
+  renderTaskLists();
+  void loadPhases(id, version, previousPhase);
   $("updates").innerHTML = updates.map((u) => `<div class="record"><strong>${esc(u.update_date)}</strong><p class="multiline">${esc(u.body)}</p><button type="button" class="danger" data-delete-update="${esc(u.id)}">Delete</button></div>`).join("") || "<p>No updates yet.</p>";
   $("list-view").hidden = true; $("detail-view").hidden = false;
   projectItems = []; $("project-items").replaceChildren(); $("items-status").textContent = "Loading project considerations…";
@@ -153,6 +148,79 @@ async function loadDetail(id) {
     if (image) image.src = url;
   }
   return true;
+}
+function renderTaskLists() {
+  const backlog = tasks.filter((t) => !t.start_date || !t.end_date);
+  const scheduledTasks = tasks.filter((t) => t.start_date && t.end_date && t.status !== "Completed");
+  const completedTasks = tasks.filter((t) => t.status === "Completed");
+  $("backlog-count").textContent = String(backlog.length);
+  $("backlog-nav-count").textContent = backlog.length ? `(${backlog.length})` : "";
+  function taskRecord(t, scheduled) {
+    const visibility = t.customer_visible ? (scheduled ? "Customer visible" : "Customer visible once scheduled") : "Internal";
+    return `<div class="record"><strong>${esc(t.name)}</strong> <span class="badge">${esc(t.status)}</span><small>${scheduled ? `${esc(t.start_date)} – ${esc(t.end_date)} · ` : ""}${visibility}${t.assigned_crew ? ` · ${esc(t.assigned_crew)}` : ""}</small><p class="multiline">${esc(t.description)}</p><button type="button" data-edit-task="${esc(t.id)}">${scheduled ? "Edit" : "Plan / edit"}</button> <button type="button" class="danger" data-delete-task="${esc(t.id)}">Delete</button></div>`;
+  }
+  const renderGroups = (items, empty) => {
+    if (!items.length) return `<p>${empty}</p>`;
+    if (!phasesReady) return `<p>Phase grouping is loading or unavailable. See Task management for details.</p>${items.map((t) => taskRecord(t, Boolean(t.start_date && t.end_date))).join("")}`;
+    return groupTasksByPhase(items, phases, taskPhases)
+      .map((group) => `<div class="task-phase-group"><h4>${esc(group.name)}</h4>${group.tasks.map((t) => taskRecord(t, Boolean(t.start_date && t.end_date))).join("")}</div>`).join("");
+  };
+  $("backlog").innerHTML = renderGroups(backlog, "No unscheduled tasks.");
+  $("tasks").innerHTML = renderGroups(scheduledTasks, "No active scheduled tasks.");
+  $("completed-tasks").innerHTML = renderGroups(completedTasks, "No completed tasks yet.");
+}
+function resetPhases() {
+  phasesGeneration++;
+  phases = []; taskPhases = []; phasesReady = false; editingPhase = null;
+  phaseForm.reset();
+  for (const control of phaseForm.elements) control.disabled = true;
+  field(taskForm, "phase_id").innerHTML = '<option value="">Unassigned</option>';
+  field(taskForm, "phase_id").disabled = true;
+  taskForm.querySelector('[type=submit]').disabled = true;
+  $("phase-list").replaceChildren();
+  $("phases-status").textContent = "Loading phases…";
+}
+async function loadPhases(projectId, version, selected = null) {
+  const request = ++phasesGeneration;
+  $("phases-status").textContent = "Loading phases…";
+  try {
+    const [phaseRows, assignments] = await Promise.all([
+      readBudgetRows((after) => {
+        let query = supabaseClient.from("project_phases").select("*").eq("project_id", projectId);
+        if (after) query = query.gt("id", after);
+        return query.order("id").limit(500);
+      }),
+      readBudgetRows((after) => {
+        let query = supabaseClient.from("project_task_phases").select("id:task_id, task_id, phase_id").eq("project_id", projectId);
+        if (after) query = query.gt("task_id", after);
+        return query.order("task_id").limit(500);
+      }),
+    ]);
+    if (version !== generation || request !== phasesGeneration || currentProject?.id !== projectId) return;
+    if (assignments.some((a) => !tasks.some((task) => task.id === a.task_id))) throw new Error("Phase assignment references an unavailable task");
+    groupTasksByPhase(tasks, phaseRows, assignments);
+    phases = phaseRows.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    taskPhases = assignments; phasesReady = true;
+    const select = field(taskForm, "phase_id");
+    const currentSelection = selected ?? (editingTask ? assignments.find((item) => item.task_id === editingTask)?.phase_id ?? "" : select.value);
+    select.innerHTML = '<option value="">Unassigned</option>' + phases.map((phase) => `<option value="${esc(phase.id)}">${esc(phase.name)}</option>`).join("");
+    select.value = currentSelection;
+    if (select.selectedIndex < 0) select.value = "";
+    select.disabled = false;
+    taskForm.querySelector('[type=submit]').disabled = false;
+    for (const control of phaseForm.elements) control.disabled = false;
+    $("phase-list").innerHTML = phases.map((phase) => `<div class="record"><strong>${esc(phase.name)}</strong> <button type="button" data-edit-phase="${esc(phase.id)}">Edit</button> <button type="button" class="danger" data-delete-phase="${esc(phase.id)}">Delete</button></div>`).join("") || "<p>No phases yet.</p>";
+    $("phases-status").textContent = "";
+    renderTaskLists();
+  } catch (error) {
+    if (version !== generation || request !== phasesGeneration || currentProject?.id !== projectId) return;
+    phasesReady = false; phases = []; taskPhases = [];
+    field(taskForm, "phase_id").disabled = true;
+    taskForm.querySelector('[type=submit]').disabled = false;
+    for (const control of phaseForm.elements) control.disabled = true;
+    $("phases-status").textContent = `Unable to load phases. Review and apply the project phases migration: ${error.message}`;
+    renderTaskLists();
+  }
 }
 function portalUrl(token) {
   const local = location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.protocol === "file:";
@@ -175,6 +243,7 @@ async function loadProjectItems(projectId, version) {
 }
 function resetTask() {
   taskForm.reset(); editingTask = null;
+  $("task-status").textContent = "";
   field(taskForm, "color").value = presets[0].color;
   $("color-preset").value = presets[0].color.toLowerCase();
 }
@@ -187,8 +256,8 @@ function resetBudget() {
   budgetProject = null; budgetSettings = null; budgetLines = []; budgetActuals = []; sharedSpending = [];
   editingBudgetActual = null; editingSharedSpending = null;
   for (const form of [budgetSettingsForm, budgetActualForm]) form.reset();
-  for (const id of ["budget-summary", "budget-task-totals", "budget-actuals", "budget-task-options"]) $(id).replaceChildren();
-  $("budget-content").hidden = true; $("budget-status").textContent = "";
+  for (const id of ["budget-summary", "budget-task-totals", "budget-actuals", "budget-task-options", "fee-summary"]) $(id).replaceChildren();
+  $("budget-content").hidden = true; $("budget-status").textContent = ""; $("fee-status").textContent = "";
 }
 async function readBudgetRows(fetchPage) {
   const rows = [];
@@ -262,6 +331,7 @@ async function loadBudget(projectId, version, { refreshSettings = false } = {}) 
   if (budgetProject !== projectId) { resetBudget(); budgetProject = projectId; refreshSettings = true; }
   const request = ++budgetGeneration;
   $("budget-status").textContent = "Loading budget…";
+  $("fee-summary").replaceChildren(); $("fee-status").textContent = "Loading fees…";
   try {
     const [settings, lines, actuals, groups, links, fees, payments, notes] = await Promise.all([
       supabaseClient.from("project_budgets").select("*").eq("project_id", projectId).maybeSingle(),
@@ -314,11 +384,16 @@ async function loadBudget(projectId, version, { refreshSettings = false } = {}) 
       field(budgetSettingsForm, "cost_budget").value = settings.data?.cost_budget ?? "";
     }
     renderBudget();
+    const totalFees = budgetSummary(budgetSettings, budgetLines, budgetActuals, sharedSpending).totalFees;
+    $("fee-summary").innerHTML = `<div class="stats"><div>${esc(money(totalFees / 100))}<span>Total fees</span></div></div>`;
+    $("fee-status").textContent = "";
     $("budget-content").hidden = false;
     $("budget-status").textContent = settings.data ? "" : "Set an internal cost budget to see budget remaining.";
   } catch (error) {
     if (version !== generation || request !== budgetGeneration || currentProject?.id !== projectId) return;
     $("budget-content").hidden = true;
+    $("fee-summary").replaceChildren();
+    $("fee-status").textContent = `Unable to load fees: ${error.message}`;
     $("budget-status").textContent = `Unable to load budget. Review and apply the project budget, shared spending, spending fees, spending paid, and spending notes migrations if not installed: ${error.message}`;
   }
 }
@@ -581,24 +656,69 @@ field(taskForm, "color").oninput = (e) => {
   $("color-preset").value = [...$("color-preset").options].some((option) => option.value === color) ? color : "";
 };
 $("cancel-task").onclick = resetTask;
+function resetPhaseForm() { phaseForm.reset(); editingPhase = null; }
+$("cancel-phase").onclick = resetPhaseForm;
+phaseForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!currentProject || !phasesReady) return;
+  const name = field(phaseForm, "name").value.trim();
+  if (!name) { $("phases-status").textContent = "Enter a phase name."; return; }
+  const projectId = currentProject.id, version = generation;
+  const button = phaseForm.querySelector('[type=submit]'); button.disabled = true;
+  const result = editingPhase
+    ? await supabaseClient.from("project_phases").update({ name }).eq("id", editingPhase).eq("project_id", projectId).select("id").single()
+    : await supabaseClient.from("project_phases").insert({ name, project_id: projectId }).select("id").single();
+  button.disabled = false;
+  if (currentProject?.id !== projectId || generation !== version) return;
+  if (result.error) { $("phases-status").textContent = `Unable to save phase: ${result.error.message}`; return; }
+  resetPhaseForm(); await loadPhases(projectId, version);
+});
+$("phase-list").addEventListener("click", async (event) => {
+  const phase = phases.find((item) => item.id === (event.target.dataset.editPhase || event.target.dataset.deletePhase));
+  if (!phase || !currentProject) return;
+  if (event.target.dataset.editPhase) {
+    editingPhase = phase.id; field(phaseForm, "name").value = phase.name; field(phaseForm, "name").focus(); return;
+  }
+  if (taskPhases.some((assignment) => assignment.phase_id === phase.id)) {
+    $("phases-status").textContent = "Move tasks out of this phase before deleting it."; return;
+  }
+  if (!confirm(`Delete the phase "${phase.name}"?`)) return;
+  const projectId = currentProject.id, version = generation;
+  const { error } = await supabaseClient.from("project_phases").delete().eq("id", phase.id).eq("project_id", projectId).select("id").single();
+  if (currentProject?.id !== projectId || generation !== version) return;
+  if (error) { $("phases-status").textContent = `Unable to delete phase: ${error.message}`; return; }
+  if (editingPhase === phase.id) resetPhaseForm();
+  await loadPhases(projectId, version);
+});
 taskForm.addEventListener("submit", async (e) => {
   e.preventDefault(); if (!currentProject) return;
+  $("task-status").textContent = "";
   const values = formValues(taskForm, ["name", "description", "start_date", "end_date", "assigned_crew", "color", "status"]);
   values.customer_visible = field(taskForm, "customer_visible").checked;
   values.project_id = currentProject.id;
-  if (!values.name) { message("Enter a task name."); return; }
-  if (Boolean(values.start_date) !== Boolean(values.end_date)) { message("Enter both task dates, or leave both blank for the planning backlog."); return; }
-  if (values.start_date && !validDates(values)) return;
+  if (!values.name) { $("task-status").textContent = "Enter a task name."; return; }
+  if (Boolean(values.start_date) !== Boolean(values.end_date)) { $("task-status").textContent = "Enter both task dates, or leave both blank for the planning backlog."; return; }
+  if (values.start_date && values.end_date < values.start_date) { $("task-status").textContent = "End date must be on or after the start date."; return; }
   values.start_date = values.start_date || null;
   values.end_date = values.end_date || null;
   const button = taskForm.querySelector('[type=submit]'); button.disabled = true;
-  const result = editingTask ? await supabaseClient.from("project_tasks").update(values).eq("id", editingTask).eq("project_id", currentProject.id).select("id").single() : await supabaseClient.from("project_tasks").insert(values).select("id").single();
-  button.disabled = false;
+  const projectId = currentProject.id, version = generation;
+  let result;
+  try {
+    result = phasesReady
+      ? await supabaseClient.rpc("admin_save_project_task_with_phase", { target_project: projectId, task_id: editingTask, task_data: values, selected_phase: field(taskForm, "phase_id").value || null })
+      : editingTask ? await supabaseClient.from("project_tasks").update(values).eq("id", editingTask).eq("project_id", projectId).select("id").single() : await supabaseClient.from("project_tasks").insert(values).select("id").single();
+  } catch (error) {
+    if (currentProject?.id === projectId && generation === version) $("task-status").textContent = `Unable to save task: ${error.message}`;
+    return;
+  } finally { button.disabled = false; }
+  if (currentProject?.id !== projectId || generation !== version) return;
   if (result.error) {
-    if (!values.start_date && result.error.code === "23502") message("Unable to save an unscheduled task. The project backlog SQL migration must be reviewed and applied first.");
-    else showError("Unable to save task", result.error);
+    if (!values.start_date && result.error.code === "23502") $("task-status").textContent = "Unable to save an unscheduled task. The project backlog SQL migration must be reviewed and applied first.";
+    else $("task-status").textContent = `Unable to save task: ${result.error.message}`;
     return;
   }
+  if (!result.data) { $("task-status").textContent = "Unable to save task: no saved task was returned."; return; }
   resetTask(); await refreshDetail("Task saved.");
 });
 async function handleTaskClick(e) {
@@ -608,6 +728,7 @@ async function handleTaskClick(e) {
     for (const name of ["name", "description", "start_date", "end_date", "assigned_crew", "color", "status"]) field(taskForm, name).value = edit[name] ?? "";
     field(taskForm, "color").dispatchEvent(new Event("input"));
     field(taskForm, "customer_visible").checked = edit.customer_visible;
+    field(taskForm, "phase_id").value = taskPhases.find((entry) => entry.task_id === edit.id)?.phase_id ?? "";
     showProjectSection("tasks"); taskForm.scrollIntoView({ behavior: "smooth" }); field(taskForm, "name").focus(); return;
   }
   const id = e.target.dataset.deleteTask;

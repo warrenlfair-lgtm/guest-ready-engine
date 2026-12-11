@@ -29,6 +29,12 @@ const fees = core.budgetSummary({ cost_budget: "1000" }, [{ id: "legacy", task_i
   [{ task_ids: ["a", "b"], amount: "300", fee: "25" }, { task_ids: ["a"], amount: "10", fee: "2.50" }]);
 assert(fees.actual === 35050 && fees.remaining === 64950 && fees.taskTotals.get("a") === 2550,
   "Fees are counted once with shared and legacy spending and in single-task totals");
+assert(fees.totalFees === 2816, "Fee total includes legacy and single or multi-task entries exactly once");
+assert(core.budgetSummary(null, [], []).totalFees === 0, "Empty project has zero fees");
+const paidFees = core.budgetSummary(null, [{ id: "l", task_id: null }], [
+  { line_id: "l", amount: "1", fee: "0.29", paid: false },
+], [{ task_ids: ["a", "b"], amount: "2", fee: "0.01", paid: true }]);
+assert(paidFees.totalFees === 30, "Fee total uses cents and includes paid and unpaid entries");
 const taskOptions = ["a", "b", "c", "d"].map((id) => ({ id }));
 const optionLines = [{ id: "l", task_id: "a" }, { id: "unused", task_id: "d" }];
 const optionActuals = [{ id: "old", line_id: "l", amount: "10" }];
@@ -41,6 +47,14 @@ assert(optionIds(optionActuals, optionShared, null, "old") === "a", "Legacy edit
 assert(optionIds(optionActuals, optionShared.slice(1)) === "d", "Tasks remain hidden while another entry covers them");
 assert(optionIds([], optionShared.slice(1)) === "a,d", "Removing the last assignment makes a task available");
 assert(core.availableSpendingTasks([], [], [], []).length === 0, "Empty task list remains empty");
+const phaseGroups = core.groupTasksByPhase([{ id: "a" }, { id: "b" }, { id: "c" }],
+  [{ id: "p1", name: "First" }, { id: "p2", name: "Second" }],
+  [{ task_id: "a", phase_id: "p2" }, { task_id: "c", phase_id: "p1" }]);
+assert(phaseGroups.map((group) => `${group.name}:${group.tasks[0].id}`).join(",") === "First:c,Second:a,Unassigned:b", "Groups tasks by phase with unassigned last");
+assert(core.groupTasksByPhase([], [], []).length === 0, "No empty phase groups");
+let invalidPhase = false;
+try { core.groupTasksByPhase([{ id: "a" }], [], [{ task_id: "a", phase_id: "missing" }]); } catch { invalidPhase = true; }
+assert(invalidPhase, "Unknown phase assignment rejected");
 invalidBudget = false;
 try { core.budgetSummary(null, [], [], [{ task_ids: ["a"], amount: "1", fee: "-1" }]); } catch { invalidBudget = true; }
 assert(invalidBudget, "Negative fees are rejected");

@@ -54,6 +54,7 @@
           <button type="button" data-section="backlog">Planning backlog <span id="backlog-nav-count"></span></button>
           <button type="button" data-section="completed">Completed tasks</button>
           <button type="button" data-section="budget">Budget</button>
+          <button type="button" data-section="my-fee">My Fee</button>
           <button type="button" data-section="risks">Risks &amp; considerations</button>
           <button type="button" data-section="updates">Project updates</button>
           <button type="button" data-section="photos">Progress photographs</button>
@@ -64,10 +65,20 @@
       <section data-project-section="schedule" hidden><h2>Construction schedule</h2><div id="schedule"></div></section>
       <section data-project-section="tasks" hidden>
         <h2>Task management</h2>
+        <h3>Project phases <small>Internal only</small></h3>
+        <p id="phases-status" role="status" aria-live="polite">Loading phases…</p>
+        <form id="phase-form">
+          <label>Phase name <input name="name" maxlength="120" required></label>
+          <button type="submit">Save phase</button> <button type="button" class="secondary" id="cancel-phase">Clear</button>
+        </form>
+        <div id="phase-list"></div>
+        <h3>Task details</h3>
+        <p id="task-status" role="status" aria-live="polite"></p>
         <p>Add tasks without dates to the planning backlog. Enter both dates to add a task to the schedule. Only scheduled customer-visible tasks contribute to completion or appear in the portal; crew assignments are never shared.</p>
         <form id="task-form">
           <div class="form-grid">
             <label>Task name <input name="name" maxlength="200" required></label>
+            <label>Phase <select name="phase_id" disabled><option value="">Unassigned</option></select></label>
             <label>Start date (optional) <input name="start_date" type="date"></label>
             <label>End date (optional) <input name="end_date" type="date"></label>
             <label>Contractor or crew <input name="assigned_crew" maxlength="200"></label>
@@ -117,6 +128,12 @@
           <h3>Spending history</h3>
           <div id="budget-actuals"></div>
         </div>
+      </section>
+      <section data-project-section="my-fee" hidden>
+        <h2>My Fee <small>Internal only</small></h2>
+        <p>Total fees entered for this project, including fees on paid and unpaid spending. Shared spending fees are counted once. This total is not shown to customers.</p>
+        <p id="fee-status" role="status" aria-live="polite"></p>
+        <div id="fee-summary"></div>
       </section>
       <section data-project-section="risks" hidden>
         <h2>Project risks &amp; considerations</h2>
