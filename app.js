@@ -1299,6 +1299,8 @@ function setPasswordRecoveryLoading(isLoading) {
 }
 
 function showLoginScreen() {
+  if (typeof showReconciliationReportWorkspace === "function") showReconciliationReportWorkspace(false);
+  if (typeof clearReconciliationBatchResult === "function") clearReconciliationBatchResult();
   isPasswordRecoveryFlow = false;
   if (authGate) authGate.classList.remove("hidden");
   if (appShell) appShell.classList.add("hidden");
@@ -1308,6 +1310,8 @@ function showLoginScreen() {
 }
 
 function showPasswordRecoveryScreen() {
+  if (typeof showReconciliationReportWorkspace === "function") showReconciliationReportWorkspace(false);
+  if (typeof clearReconciliationBatchResult === "function") clearReconciliationBatchResult();
   isPasswordRecoveryFlow = true;
   if (authGate) authGate.classList.remove("hidden");
   if (appShell) appShell.classList.add("hidden");
@@ -1549,6 +1553,7 @@ function setActiveServiceWorkspace(branch) {
 }
 
 function showView(viewName) {
+  if (typeof showReconciliationReportWorkspace === "function") showReconciliationReportWorkspace(false);
   if (viewName === "vp2" && !isAdminUser()) {
     viewName = "today";
   }
@@ -15157,6 +15162,7 @@ function renderTaskViews() {
 
   renderWeekView();
   renderMonthView();
+  if (typeof renderReconciliationTaskPreview === "function") renderReconciliationTaskPreview();
 }
 
 function getMonthCalendarDateRange() {
@@ -16814,6 +16820,10 @@ function showChemicalReportWorkspace(showWorkspace) {
 }
 
 async function openReportFromDashboard(reportKey) {
+  if (reportKey === "reconciliation") {
+    await showReconciliationReportWorkspace(true);
+    return;
+  }
   if (reportKey === "billing") {
     await navigateToView("billing");
     return;

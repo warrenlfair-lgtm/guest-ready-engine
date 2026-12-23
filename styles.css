@@ -3400,6 +3400,20 @@ textarea{
     gap: 14px;
 }
 
+.reports-dashboard-cards.hidden {
+    display: none;
+}
+
+.reconciliation-bulk-actions {
+    margin-bottom: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.reconciliation-bulk-actions span {
+    margin-right: 8px;
+}
+
 .report-dashboard-card {
     background: white;
     border: 1px solid #dbe2ea;
@@ -4022,6 +4036,10 @@ textarea{
 .billing-filters .filter-group select {
     width: auto;
     min-width: 160px;
+}
+
+.billing-filters .filter-group input[type="checkbox"] {
+    min-width: 0;
 }
 
 .invoice-history-filters {

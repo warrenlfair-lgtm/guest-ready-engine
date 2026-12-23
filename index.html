@@ -697,6 +697,11 @@
 
     <div id="reportsDashboardCards" class="reports-dashboard-cards">
       <article class="report-dashboard-card">
+        <h3>Needs Reconciliation</h3>
+        <p>Review completed tasks and same-day surcharges awaiting reconciliation.</p>
+        <button type="button" onclick="openReportFromDashboard('reconciliation')">Open Report</button>
+      </article>
+      <article class="report-dashboard-card">
         <h3>Billing Report</h3>
         <p>View completed services, billing totals, reconciliation status, and monthly revenue.</p>
         <button type="button" onclick="openReportFromDashboard('billing')">Open Report</button>
@@ -731,6 +736,46 @@
         <p>View chemical usage by property, date range, and chemical type. Export to PDF or print.</p>
         <button type="button" onclick="openReportFromDashboard('chemical')">Open Report</button>
       </article>
+    </div>
+
+    <div id="reconciliationReportWorkspace" class="hidden">
+      <div class="view-header">
+        <div><h3>Needs Reconciliation</h3><p>Items with differing eligibility or charge rules require review in the task view. Removing an item hides it from this report only; it does not delete or reconcile the task.</p></div>
+        <div class="labor-report-actions">
+          <button type="button" id="reconciliationBackBtn">Back to Reports</button>
+          <button type="button" id="reconciliationRefreshBtn">Refresh</button>
+        </div>
+      </div>
+      <div class="billing-filters">
+        <div class="filter-group"><label for="reconciliationStart">From service date:</label><input id="reconciliationStart" type="date"></div>
+        <div class="filter-group"><label for="reconciliationEnd">To service date:</label><input id="reconciliationEnd" type="date"></div>
+        <div class="filter-group"><label for="reconciliationProperty">Property:</label><select id="reconciliationProperty"><option value="">All properties</option></select></div>
+        <div class="filter-group"><label><input id="reconciliationShowHidden" type="checkbox"> Show only removed items</label></div>
+      </div>
+      <p id="reconciliationStatus" role="status" aria-live="polite"></p>
+      <div class="labor-report-actions reconciliation-bulk-actions">
+        <span id="reconciliationSelectionCount">0 selected</span>
+        <button type="button" id="reconcileSelectedBtn" disabled>Reconcile selected</button>
+        <button type="button" id="removeSelectedBtn" class="secondary-btn" disabled>Remove selected</button>
+      </div>
+      <p>Select report items using the checkboxes. Items marked Needs review will be skipped when reconciling.</p>
+      <div id="reconciliationBatchResult" role="status" aria-live="polite"></div>
+      <div id="reconciliationResults" class="billing-report-paper"></div>
+      <dialog id="reconciliationDialog" class="modal-card labor-payment-dialog" aria-labelledby="reconciliationDialogTitle" aria-describedby="reconciliationDialogMessage">
+        <form method="dialog">
+          <h2 id="reconciliationDialogTitle">Confirm reconciliation</h2>
+          <p id="reconciliationDialogMessage"></p>
+          <div class="modal-actions"><button type="submit" value="cancel" class="secondary-btn" autofocus>Cancel</button><button type="submit" value="confirm" id="reconciliationDialogConfirm">Reconcile</button></div>
+        </form>
+      </dialog>
+    </div>
+
+    <div id="reconciliationTaskWorkspace" class="hidden">
+      <div class="view-header">
+        <div><h3>Review Task</h3><p>This is the existing task card. Changes affect the task itself.</p></div>
+        <button type="button" id="reconciliationTaskBackBtn">Back to Reconciliation Report</button>
+      </div>
+      <div id="reconciliationTaskCard"></div>
     </div>
 
     <div id="chemicalReportWorkspace" class="hidden">
@@ -1594,6 +1639,7 @@
 <script src="js/ical.js"></script>
 <script src="js/scheduler.js"></script>
 <script src="app.js"></script>
+<script src="reconciliation-report.js"></script>
 
 </div>
 
